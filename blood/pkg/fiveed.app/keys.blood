@@ -1606,8 +1606,8 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         }
         .GoToUserDirectory => tui.Action.None,
 
-        // --- deferred: git panel actions live in git_panel.handle_key (M6.3) -
-        // (no command variants here; history rewrites are deferred in §11)
+        // --- git panel actions live in git_panel.handle_key (M6.3) -----------
+        // (no command variants here; history rewrites run from the panel)
 
         // --- interface toggles: flip the stored `State.theme` field ----------
         // The terminal renderer hook lives in editor.blood / draw.blood; these

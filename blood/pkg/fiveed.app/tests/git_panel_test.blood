@@ -535,3 +535,1084 @@ test "git panel: golden frame from the fixture repository" {
 }
 
 const GOLDEN_GIT_PANEL: str = " Git\n ──────────────────────────────────────────────────────────────────────────────\n  Status  Files  Branches Commits Stash\n >  M a.txt\n   A  b.txt\n   ?? c.txt\n\n\n\n\n\n\n\n\n\n\n\n                                          Command log\n\n"
+
+// ---------------------------------------------------------------------------
+// History rewrites (M6.5)
+// ---------------------------------------------------------------------------
+
+priv fn commit_file(root: str, name: str, content: str, message: str) needs {
+    std.sys.Process, std.sys.Fs,
+} fails { std.sys.IoError, std.sys.Nonzero } {
+    write_file(std.path.join(root, name), content)?
+    let _ = git(root, ["add", "--", name.clone()])?
+    let _ = git(root, ["commit", "-q", "-m", message.clone()])?
+}
+
+/// `base`, `first`, `second`, `third` (newest first: third, second, first, base).
+priv fn history_repo(root: str) needs { std.sys.Process, std.sys.Fs } fails {
+    std.sys.IoError, std.sys.Nonzero,
+} {
+    init_repo(root)?
+    commit_file(root, "base.txt", "base\n", "base")?
+    commit_file(root, "a.txt", "one\n", "first")?
+    commit_file(root, "b.txt", "two\n", "second")?
+    commit_file(root, "c.txt", "three\n", "third")?
+}
+
+priv fn subjects(snap: fiveed.git.model.Snapshot) -> str {
+    let b = std.text.Builder.new()
+    let commits = snap.history.commits
+    for i in 0..commits.len() {
+        if i > 0u64 {
+            b.push_str("|")
+        }
+        b.push_str(commits[i].subject)
+    }
+    b.finish()
+}
+
+priv fn subject_index(snap: fiveed.git.model.Snapshot, subject: str) -> u64 {
+    let commits = snap.history.commits
+    for i in 0..commits.len() {
+        if commits[i].subject == subject {
+            return i
+        }
+    }
+    0u64
+}
+
+priv fn take_pending(mut state: fiveed.app.state.State) -> Option<fiveed.git.model.Action> {
+    let action = state.git.pending.clone()
+    state.git.pending = Option.None
+    state.pending.clear()
+    action
+}
+
+priv fn snapshot_of(state: fiveed.app.state.State) -> fiveed.git.model.Snapshot {
+    match state.git.snapshot {
+        .Some(s) => s.clone(),
+        .None => {
+            assert false
+            fiveed.git.model.Snapshot.new(
+                ".".clone(),
+                fiveed.git.model.Lists.new(),
+                false,
+                Vec.new<(str, str)>(),
+                fiveed.git.refs.Info.new(),
+                fiveed.git.history.Info.new(),
+                Option.None,
+            )
+        }
+    }
+}
+
+priv fn write_error(outcome: fiveed.app.jobs.JobOutcome) -> str {
+    match outcome {
+        .GitWrite { error, .. } => error.clone(),
+        _ => "not a git write".clone(),
+    }
+}
+
+priv fn run_write(
+    root: str,
+    state: fiveed.app.state.State,
+    action: fiveed.git.model.Action,
+) -> fiveed.app.jobs.JobOutcome needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys,
+} {
+    fiveed.app.jobs.run_git_write(root, action, snapshot_of(state))
+}
+
+priv fn refresh_panel(
+    mut state: fiveed.app.state.State,
+    root: str,
+) needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys,
+} fails { fiveed.git.process.GitError } {
+    let snap = read(root)?
+    state.git.set_snapshot(move snap)
+}
+
+priv fn disk_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+test "git history: reword loads the message, prompts and rewrites the commit" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-reword")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        init_repo(root)?
+        commit_file(root, "base.txt", "base\n", "base")?
+        write_file(std.path.join(root, "a.txt"), "one\n")?
+        let _ = git(root, ["add", "--", "a.txt"])?
+        let _ = git(root, ["commit", "-q", "-m", "second", "-m", "old body"])?
+
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        assert fiveed.app.git_panel.handle_key(mut state, key('r')) is .Redraw
+        assert state.pending.len() == 1u64
+        match state.pending[0u64] {
+            .GitLoadMessage => (),
+            _ => assert false,
+        }
+        let commit_hash = match state.git.load_message {
+            .Some(h) => h.clone(),
+            .None => {
+                assert false
+                "".clone()
+            }
+        }
+        assert commit_hash.len() > 0u64
+
+        // Jobs session: drain the pending message load into a GitMessage job.
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+
+        assert fiveed.app.handle_msg(mut state, mut jobs, fiveed.app.state.Msg.Noop) is .Redraw
+        assert state.pending.len() == 0u64
+        assert state.jobs.len() == 1u64
+        assert state.jobs[0u64].kind is .GitWrite
+        let msg_slot = state.jobs[0u64].id
+        let msg_req = match std.sync.Channel.try_recv(requests) {
+            .Ok(r) => r,
+            .Err(_) => {
+                assert false
+                fiveed.app.jobs.JobRequest.GitMessage { slot: 0u64, root: "".clone(), commit: "".clone() }
+            }
+        }
+        let msg_commit = match msg_req {
+            .GitMessage { commit, .. } => commit,
+            _ => {
+                assert false
+                "".clone()
+            }
+        }
+        assert msg_commit == commit_hash
+        let msg_outcome = fiveed.app.jobs.run_git_message(root, msg_commit)
+        let reply = fiveed.app.jobs.JobReply { slot: msg_slot, outcome: msg_outcome }
+        assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move reply)
+        assert state.prompt.open
+        assert state.prompt.kind is .GitReword
+        assert state.focus is .Prompt
+        assert state.prompt.title == "Reword   /   Tab description    Ctrl+Enter save"
+        assert state.prompt.text() == "second"
+        assert state.prompt.second_text() == "old body"
+        assert state.git.reword_commit == commit_hash
+
+        // Edit both parts and submit; PromptSubmit queues the rebase write.
+        tui.TextInputState.set_text(mut state.prompt.input, "second renamed")
+        tui.TextInputState.set_text(mut state.prompt.second, "new body")
+        assert fiveed.app.handle_msg(mut state, mut jobs, fiveed.app.state.Msg.PromptSubmit) is .Redraw
+        assert !state.prompt.open
+        assert state.focus is .Git
+        assert state.jobs.len() == 1u64
+        assert state.jobs[0u64].kind is .GitWrite
+        let write_slot = state.jobs[0u64].id
+        let write_req = match std.sync.Channel.try_recv(requests) {
+            .Ok(r) => r,
+            .Err(_) => {
+                assert false
+                fiveed.app.jobs.JobRequest.GitMessage { slot: 0u64, root: "".clone(), commit: "".clone() }
+            }
+        }
+        let action = match write_req {
+            .GitWrite { action, .. } => action,
+            _ => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match action.clone() {
+            .History { edit } => match edit {
+                .Rebase { commit, step } => {
+                    assert commit == commit_hash
+                    match step {
+                        .Reword { message } => assert message == "second renamed\n\nnew body",
+                        _ => assert false,
+                    }
+                }
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        let outcome = run_write(root, state, action)
+        let ok = match outcome {
+            .GitWrite { message, error } => {
+                assert error.len() == 0u64
+                message.len() > 0u64
+            }
+            _ => false,
+        }
+        assert ok
+        let reply2 = fiveed.app.jobs.JobReply { slot: write_slot, outcome }
+        assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move reply2)
+        assert std.text.contains(state.git.command_log, "git ")
+        // apply_reply asked for a fresh read; drain that request.
+        let refresh_req = match std.sync.Channel.try_recv(requests) {
+            .Ok(r) => r,
+            .Err(_) => {
+                assert false
+                fiveed.app.jobs.JobRequest.GitMessage { slot: 0u64, root: "".clone(), commit: "".clone() }
+            }
+        }
+        match refresh_req {
+            .Git { .. } => (),
+            _ => assert false,
+        }
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+
+        let fresh = read(root)?
+        assert std.text.contains(subjects(fresh.clone()), "second renamed")
+        let head = match fresh.history.commits.get_cloned(0u64) {
+            .Some(c) => c.hash,
+            .None => "".clone(),
+        }
+        let msg = fiveed.app.jobs.run_git_message(root, head)
+        match msg {
+            .GitMessage { message, .. } => match message {
+                .Some(text) => assert text == "second renamed\n\nnew body",
+                .None => assert false,
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "git history: drop removes a commit after the confirm" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-drop")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        history_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        let snap = snapshot_of(state)
+        state.git.move_cursor(subject_index(snap, "second").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('d')) is .Redraw
+        assert state.prompt.open
+        assert state.prompt.kind is .Confirm
+        assert state.focus is .Prompt
+        assert std.text.contains(state.prompt.title, "Drop the commit? Its changes are lost from the branch.")
+        match state.git.confirm {
+            .Some(action) => match action {
+                .History { edit } => match edit {
+                    .Rebase { step, .. } => assert step is .Drop,
+                    _ => assert false,
+                },
+                _ => assert false,
+            },
+            .None => assert false,
+        }
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        assert !state.prompt.open
+        assert state.focus is .Git
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, action)).len() == 0u64
+        let fresh = read(root)?
+        assert subjects(fresh) == "third|first|base"
+    }
+}
+
+test "git history: squash combines the messages and fixup keeps the first" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-squash")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        history_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "second").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('s')) is .Redraw
+        assert std.text.contains(state.prompt.title, "Squash into the commit before it?")
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, action)).len() == 0u64
+        let fresh = read(root)?
+        assert subjects(fresh.clone()) == "third|first|base"
+        let first_hash = match fresh.history.commits.get_cloned(1u64) {
+            .Some(c) => c.hash,
+            .None => "".clone(),
+        }
+        match fiveed.app.jobs.run_git_message(root, first_hash) {
+            .GitMessage { message, .. } => match message {
+                .Some(text) => {
+                    assert std.text.contains(text, "first")
+                    assert std.text.contains(text, "second")
+                }
+                .None => assert false,
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "git history: fixup folds a commit in and drops its message" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-fixup")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        history_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "second").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('f')) is .Redraw
+        assert std.text.contains(state.prompt.title, "Fix up into the commit before it (its message stays)?")
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, action)).len() == 0u64
+        let fresh = read(root)?
+        assert subjects(fresh.clone()) == "third|first|base"
+        let first_hash = match fresh.history.commits.get_cloned(1u64) {
+            .Some(c) => c.hash,
+            .None => "".clone(),
+        }
+        match fiveed.app.jobs.run_git_message(root, first_hash) {
+            .GitMessage { message, .. } => match message {
+                .Some(text) => {
+                    assert std.text.contains(text, "first")
+                    assert !std.text.contains(text, "second")
+                }
+                .None => assert false,
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "git history: edit stops the rebase, shows IN PROGRESS and m c continues" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-edit")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        history_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "second").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('e')) is .Redraw
+        assert !state.prompt.open
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, action)).len() == 0u64
+        let fresh = read(root)?
+        match fresh.in_progress {
+            .Some(op) => assert op is .Rebase,
+            .None => assert false,
+        }
+        state.git.set_snapshot(move fresh)
+        state.git.set_box(fiveed.app.git_panel.GitBox.Status)
+        let status = joined(state.git.rows())
+        assert std.text.contains(status, "IN PROGRESS: rebase   m  continue, abort, skip")
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
+        let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+        assert app.contains("IN PROGRESS: rebase")
+        assert fiveed.app.git_panel.handle_key(mut state, key('m')) is .Redraw
+        assert state.git.op_choice
+        assert std.text.contains(state.message, "A rebase is in progress. c continue, a abort, s skip")
+        assert fiveed.app.git_panel.handle_key(mut state, key('c')) is .Redraw
+        assert !state.git.op_choice
+        let cont = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match cont.clone() {
+            .Op { action } => assert action is .Continue,
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, cont)).len() == 0u64
+        let done = read(root)?
+        assert done.in_progress is .None
+        assert subjects(done) == "third|second|first|base"
+    }
+}
+
+test "git history: Ctrl+K and Ctrl+J move a commit, with boundary messages" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-move")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        history_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "second").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, chord('k', terminal.MOD_CTRL)) is .Redraw
+        assert state.git.cursor() == 0u64
+        let newer = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match newer.clone() {
+            .History { edit } => match edit {
+                .Rebase { step, .. } => assert step is .Newer,
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, newer)).len() == 0u64
+        let after_newer = read(root)?
+        assert subjects(after_newer.clone()) == "second|third|first|base"
+
+        // At the newest commit Ctrl+K refuses.
+        state.git.set_snapshot(move after_newer)
+        state.git.move_cursor(-10i64)
+        assert fiveed.app.git_panel.handle_key(mut state, chord('k', terminal.MOD_CTRL)) is .Redraw
+        assert state.message == "That is the newest commit"
+        assert state.git.pending is .None
+
+        // Moving "first" older swaps it with "base".
+        state.git.move_cursor(subject_index(snapshot_of(state), "first").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, chord('j', terminal.MOD_CTRL)) is .Redraw
+        let older = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match older.clone() {
+            .History { edit } => match edit {
+                .Rebase { step, .. } => assert step is .Older,
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, older)).len() == 0u64
+        let after_older = read(root)?
+        assert subjects(after_older.clone()) == "second|third|base|first"
+
+        // At the oldest commit Ctrl+J refuses.
+        state.git.set_snapshot(move after_older)
+        state.git.move_cursor(10i64)
+        assert fiveed.app.git_panel.handle_key(mut state, chord('j', terminal.MOD_CTRL)) is .Redraw
+        assert state.message == "That is the oldest commit that is shown"
+        assert state.git.pending is .None
+    }
+}
+
+/// A merge commit on `main` with `main1` and `side1` below it.
+priv fn merge_repo(root: str) needs { std.sys.Process, std.sys.Fs } fails {
+    std.sys.IoError, std.sys.Nonzero,
+} {
+    init_repo(root)?
+    commit_file(root, "base.txt", "base\n", "base")?
+    let _ = git(root, ["branch", "side"])?
+    commit_file(root, "m.txt", "m\n", "main1")?
+    let _ = git(root, ["checkout", "-q", "side"])?
+    commit_file(root, "s.txt", "s\n", "side1")?
+    let _ = git(root, ["checkout", "-q", "main"])?
+    let _ = git(root, ["merge", "--no-ff", "-q", "-m", "merge side", "side"])?
+}
+
+test "git history: rebase rewrites refuse when a merge commit is in range" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-merge")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        merge_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        let snap = snapshot_of(state)
+        assert snap.history.commits[0u64].parents > 1u64
+        // Drop on the merge itself is refused.
+        assert fiveed.app.git_panel.handle_key(mut state, key('d')) is .Redraw
+        assert !state.prompt.open
+        assert state.git.confirm is .None
+        assert state.git.pending is .None
+        assert std.text.contains(state.message, "There is a merge commit in the way: a rebase would flatten it. Use the shell for this")
+        assert std.text.contains(state.git.command_log, "merge commit in the way")
+        // Drop below the merge is refused too: the range includes the merge.
+        state.git.move_cursor(subject_index(snap, "main1").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('d')) is .Redraw
+        assert !state.prompt.open
+        assert state.git.pending is .None
+        // The worker refuses the same range if the panel is bypassed.
+        let main1 = match snap.history.commits.get_cloned(subject_index(snap, "main1")) {
+            .Some(c) => c.hash,
+            .None => "".clone(),
+        }
+        let action = fiveed.git.model.Action.History {
+            edit: fiveed.git.history.Edit.Rebase {
+                commit: main1,
+                step: fiveed.git.history.Step.Drop,
+            },
+        }
+        assert std.text.contains(
+            write_error(run_write(root, state, action)),
+            "There is a merge commit in the way: a rebase would flatten it. Use the shell for this",
+        )
+        let fresh = read(root)?
+        assert std.text.contains(subjects(fresh), "merge side")
+    }
+}
+
+test "git history: a conflict stops the rebase, shows IN PROGRESS and m a aborts it" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-conflict")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        init_repo(root)?
+        commit_file(root, "f.txt", "base\n", "base")?
+        commit_file(root, "f.txt", "one\n", "first")?
+        commit_file(root, "f.txt", "two\n", "second")?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "first").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('d')) is .Redraw
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        let outcome = run_write(root, state, action)
+        let failed = match outcome {
+            .GitWrite { error, .. } => error.len() > 0u64,
+            _ => false,
+        }
+        assert failed
+        let fresh = read(root)?
+        match fresh.in_progress {
+            .Some(op) => assert op is .Rebase,
+            .None => assert false,
+        }
+
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+
+        let reply = fiveed.app.jobs.JobReply { slot: 999u64, outcome }
+        assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move reply)
+        assert std.text.contains(state.message, "git failed:")
+        assert state.git.stopped
+        assert std.text.contains(state.git.command_log, "git failed:")
+        let refresh_req = match std.sync.Channel.try_recv(requests) {
+            .Ok(r) => r,
+            .Err(_) => {
+                assert false
+                fiveed.app.jobs.JobRequest.GitMessage { slot: 0u64, root: "".clone(), commit: "".clone() }
+            }
+        }
+        match refresh_req {
+            .Git { .. } => (),
+            _ => assert false,
+        }
+        let reply2 = fiveed.app.jobs.JobReply {
+            slot: 1000u64,
+            outcome: fiveed.app.jobs.JobOutcome.Git { snapshot: Option.Some(fresh.clone()), error: "" },
+        }
+        assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move reply2)
+        assert state.message == "The rebase stopped. Fix the conflicts in the files, stage them, then press m"
+        assert !state.git.stopped
+
+        state.git.set_box(fiveed.app.git_panel.GitBox.Status)
+        let status = joined(state.git.rows())
+        assert std.text.contains(status, "IN PROGRESS: rebase   m  continue, abort, skip")
+        let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
+        let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
+        assert app.contains("IN PROGRESS: rebase")
+
+        assert fiveed.app.git_panel.handle_key(mut state, key('m')) is .Redraw
+        assert state.git.op_choice
+        assert fiveed.app.git_panel.handle_key(mut state, key('a')) is .Redraw
+        assert !state.git.op_choice
+        let abort = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match abort.clone() {
+            .Op { action } => assert action is .Abort,
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, abort)).len() == 0u64
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+
+        let done = read(root)?
+        assert done.in_progress is .None
+        assert subjects(done) == "second|first|base"
+        assert disk_text(std.path.join(root, "f.txt"))? == "two\n"
+    }
+}
+
+/// `main` has `main1`; branch `side` (from `base`) has `side1` and `side2`.
+/// Leaves HEAD on `side`.
+priv fn side_repo(root: str) needs { std.sys.Process, std.sys.Fs } fails {
+    std.sys.IoError, std.sys.Nonzero,
+} {
+    init_repo(root)?
+    commit_file(root, "base.txt", "base\n", "base")?
+    let _ = git(root, ["branch", "side"])?
+    commit_file(root, "m.txt", "m\n", "main1")?
+    let _ = git(root, ["checkout", "-q", "side"])?
+    commit_file(root, "s1.txt", "s1\n", "side1")?
+    commit_file(root, "s2.txt", "s2\n", "side2")?
+}
+
+test "git history: C marks a single commit and V cherry-picks it" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-cherry1")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        side_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        assert fiveed.app.git_panel.handle_key(mut state, key('C')) is .Redraw
+        assert state.git.marked.len() == 1u64
+        assert state.message == "1 commit marked. V picks them onto the current branch"
+        // C again unmarks.
+        assert fiveed.app.git_panel.handle_key(mut state, key('C')) is .Redraw
+        assert state.git.marked.len() == 0u64
+        assert state.message == "0 commits marked. V picks them onto the current branch"
+        assert fiveed.app.git_panel.handle_key(mut state, key('C')) is .Redraw
+        assert state.git.marked.len() == 1u64
+
+        // Switch to main and paste the marked commit.
+        let _ = git(root, ["checkout", "-q", "main"])?
+        refresh_panel(mut state, root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        assert fiveed.app.git_panel.handle_key(mut state, key('V')) is .Redraw
+        assert state.git.marked.len() == 0u64
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match action.clone() {
+            .History { edit } => match edit {
+                .CherryPick { commits } => assert commits.len() == 1u64,
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, action)).len() == 0u64
+        let fresh = read(root)?
+        assert subjects(fresh) == "side2|main1|base"
+        assert disk_text(std.path.join(root, "s2.txt"))? == "s2\n"
+    }
+}
+
+test "git history: marked range cherry-picks oldest first" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-cherry2")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        side_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        let snap = snapshot_of(state)
+        let s2 = match snap.history.commits.get_cloned(subject_index(snap.clone(), "side2")) {
+            .Some(c) => c.hash,
+            .None => "".clone(),
+        }
+        let s1 = match snap.history.commits.get_cloned(subject_index(snap.clone(), "side1")) {
+            .Some(c) => c.hash,
+            .None => "".clone(),
+        }
+        // Mark side1 (older) then side2; commits from elsewhere apply in marking order.
+        state.git.move_cursor(subject_index(snap, "side1").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('C')) is .Redraw
+        state.git.move_cursor(-1i64)
+        assert fiveed.app.git_panel.handle_key(mut state, key('C')) is .Redraw
+        assert state.git.marked.len() == 2u64
+        assert state.message == "2 commits marked. V picks them onto the current branch"
+
+        let _ = git(root, ["checkout", "-q", "main"])?
+        refresh_panel(mut state, root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        assert fiveed.app.git_panel.handle_key(mut state, key('V')) is .Redraw
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match action.clone() {
+            .History { edit } => match edit {
+                .CherryPick { commits } => {
+                    assert commits.len() == 2u64
+                    assert commits[0u64] == s1
+                    assert commits[1u64] == s2
+                }
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, action)).len() == 0u64
+        let fresh = read(root)?
+        assert subjects(fresh) == "side2|side1|main1|base"
+        assert disk_text(std.path.join(root, "s1.txt"))? == "s1\n"
+        assert disk_text(std.path.join(root, "s2.txt"))? == "s2\n"
+    }
+}
+
+test "git history: t reverts the commit as a new commit" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-revert")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        init_repo(root)?
+        commit_file(root, "base.txt", "base\n", "base")?
+        commit_file(root, "a.txt", "one\n", "first")?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        assert fiveed.app.git_panel.handle_key(mut state, key('t')) is .Redraw
+        assert state.prompt.open
+        assert state.prompt.kind is .Confirm
+        assert std.text.contains(state.prompt.title, "Revert the commit (a new commit that undoes it)?")
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let action = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match action.clone() {
+            .History { edit } => match edit {
+                .Revert { .. } => (),
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, action)).len() == 0u64
+        let fresh = read(root)?
+        assert fresh.history.commits.len() == 3u64
+        let top = fresh.history.commits[0u64].subject.clone()
+        assert std.text.contains(top, "Revert")
+        assert std.text.contains(top, "first")
+        assert git(root, ["ls-files", "--", "a.txt"])? == ""
+    }
+}
+
+test "git history: g s soft and g m mixed reset the branch" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-reset")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        init_repo(root)?
+        commit_file(root, "base.txt", "base\n", "base")?
+        commit_file(root, "a.txt", "one\n", "first")?
+        commit_file(root, "b.txt", "two\n", "second")?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        let snap = snapshot_of(state)
+        state.git.move_cursor(subject_index(snap, "first").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('g')) is .Redraw
+        match state.git.reset_commit {
+            .Some(_) => (),
+            .None => assert false,
+        }
+        assert std.text.contains(state.message, "Reset the current branch to:")
+        assert fiveed.app.git_panel.handle_key(mut state, key('s')) is .Redraw
+        assert state.git.reset_commit is .None
+        let soft = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match soft.clone() {
+            .History { edit } => match edit {
+                .Reset { mode, .. } => assert mode is .Soft,
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, soft)).len() == 0u64
+        refresh_panel(mut state, root)?
+        let after_soft = snapshot_of(state)
+        assert subjects(after_soft) == "first|base"
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        assert std.text.contains(joined(state.git.rows()), "A  b.txt")
+
+        // g m resets to base with the changes left in the work tree.
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "base").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('g')) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('m')) is .Redraw
+        let mixed = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match mixed.clone() {
+            .History { edit } => match edit {
+                .Reset { mode, .. } => assert mode is .Mixed,
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, mixed)).len() == 0u64
+        let after_mixed = read(root)?
+        assert subjects(after_mixed) == "base"
+        assert disk_text(std.path.join(root, "b.txt"))? == "two\n"
+    }
+}
+
+test "git history: g h hard reset asks again and drops the work tree changes" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-hard")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        init_repo(root)?
+        commit_file(root, "base.txt", "base\n", "base")?
+        commit_file(root, "a.txt", "one\n", "first")?
+        commit_file(root, "b.txt", "two\n", "second")?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "first").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('g')) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('h')) is .Redraw
+        assert state.prompt.open
+        assert state.prompt.kind is .Confirm
+        assert std.text.contains(state.prompt.title, "HARD reset. Uncommitted changes are lost. Reset to:")
+        assert state.git.pending is .None
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let hard = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match hard.clone() {
+            .History { edit } => match edit {
+                .Reset { mode, .. } => assert mode is .Hard,
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, hard)).len() == 0u64
+        let fresh = read(root)?
+        assert subjects(fresh.clone()) == "first|base"
+        state.git.set_snapshot(move fresh)
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        assert state.git.rows().len() == 0u64
+    }
+}
+
+test "git history: z undoes a commit, keeps the changes staged and z again undoes it" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-undo")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        init_repo(root)?
+        commit_file(root, "base.txt", "base\n", "base")?
+        commit_file(root, "a.txt", "one\n", "first")?
+        let state = panel_state(root)?
+        assert fiveed.app.git_panel.handle_key(mut state, key('z')) is .Redraw
+        assert state.prompt.open
+        assert state.prompt.kind is .Confirm
+        assert std.text.contains(state.prompt.title, "Undo the last move of the branch (the changes stay staged)?  commit: first")
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let undo = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        match undo.clone() {
+            .History { edit } => match edit {
+                .Undo { .. } => (),
+                _ => assert false,
+            },
+            _ => assert false,
+        }
+        assert write_error(run_write(root, state, undo)).len() == 0u64
+        refresh_panel(mut state, root)?
+        assert subjects(snapshot_of(state)) == "base"
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        assert std.text.contains(joined(state.git.rows()), "A  a.txt")
+
+        // z again: the last reflog entry is the soft reset, undone with --keep.
+        assert fiveed.app.git_panel.handle_key(mut state, key('z')) is .Redraw
+        assert std.text.contains(state.prompt.title, "Undo the last move of the branch (git reset --keep)?  reset: moving to HEAD@{1}")
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let again = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, again)).len() == 0u64
+        let fresh = read(root)?
+        assert subjects(fresh) == "first|base"
+        assert disk_text(std.path.join(root, "a.txt"))? == "one\n"
+    }
+}
+
+test "git history: z undoes a reset and a branch checkout" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-undo2")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        init_repo(root)?
+        commit_file(root, "base.txt", "base\n", "base")?
+        commit_file(root, "a.txt", "one\n", "first")?
+        commit_file(root, "b.txt", "two\n", "second")?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.move_cursor(subject_index(snapshot_of(state), "first").to_i64())
+        assert fiveed.app.git_panel.handle_key(mut state, key('g')) is .Redraw
+        assert fiveed.app.git_panel.handle_key(mut state, key('s')) is .Redraw
+        let soft = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, soft)).len() == 0u64
+        refresh_panel(mut state, root)?
+        assert subjects(snapshot_of(state)) == "first|base"
+        assert fiveed.app.git_panel.handle_key(mut state, key('z')) is .Redraw
+        assert std.text.contains(state.prompt.title, "Undo the last move of the branch (git reset --keep)?  reset: moving to")
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let undo_reset = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, undo_reset)).len() == 0u64
+        let after = read(root)?
+        assert subjects(after) == "second|first|base"
+
+        // Checkout undo: leave the branch from the reflog.
+        let _ = git(root, ["branch", "side"])?
+        let _ = git(root, ["checkout", "-q", "side"])?
+        refresh_panel(mut state, root)?
+        assert fiveed.app.git_panel.handle_key(mut state, key('z')) is .Redraw
+        assert std.text.contains(state.prompt.title, "Undo the last move of the branch (back to the branch it left)?  checkout: moving from main to side")
+        assert fiveed.app.git_panel.submit_prompt(mut state)
+        let undo_checkout = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.All
+            }
+        }
+        assert write_error(run_write(root, state, undo_checkout)).len() == 0u64
+        assert std.text.trim(git(root, ["branch", "--show-current"])?) == "main"
+    }
+}
+
+test "git history: filters must be cleared first for stage-all, move and cherry-pick" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-filter2")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        history_repo(root)?
+        let state = panel_state(root)?
+        state.git.set_box(fiveed.app.git_panel.GitBox.Commits)
+        state.git.set_filter("third")
+        assert fiveed.app.git_panel.handle_key(mut state, chord('k', terminal.MOD_CTRL)) is .Redraw
+        assert state.message == "The filter hides commits. Clear it first (Escape)"
+        assert state.git.pending is .None
+        assert state.git.cursor() == 0u64
+        assert fiveed.app.git_panel.handle_key(mut state, key('V')) is .Redraw
+        assert state.message == "The filter hides commits. Clear it first (Escape)"
+        assert state.git.pending is .None
+
+        // Clearing the filter lets V report the empty mark list instead.
+        state.git.set_filter("")
+        assert fiveed.app.git_panel.handle_key(mut state, key('V')) is .Redraw
+        assert state.message == "No commit is marked. Mark commits with C"
+        assert state.git.pending is .None
+
+        // Files box: a refuses while filtered, then queues Action.All.
+        state.git.set_box(fiveed.app.git_panel.GitBox.Files)
+        state.git.set_filter("a.txt")
+        assert fiveed.app.git_panel.handle_key(mut state, key('a')) is .Redraw
+        assert state.message == "Clear the filter first"
+        assert state.git.pending is .None
+        state.git.set_filter("")
+        assert fiveed.app.git_panel.handle_key(mut state, key('a')) is .Redraw
+        let all = match take_pending(mut state) {
+            .Some(a) => a,
+            .None => {
+                assert false
+                fiveed.git.model.Action.Amend
+            }
+        }
+        match all {
+            .All => (),
+            _ => assert false,
+        }
+    }
+}
+
+test "git history: m without an operation in progress says so" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-noop")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        history_repo(root)?
+        let state = panel_state(root)?
+        assert fiveed.app.git_panel.handle_key(mut state, key('m')) is .Redraw
+        assert !state.git.op_choice
+        assert state.message == "No merge, rebase, cherry-pick or revert is in progress"
+        assert state.git.pending is .None
+        // z on an empty reflog says so (no snapshot).
+        let empty = empty_state()?
+        assert fiveed.app.git_panel.handle_key(mut empty, key('z')) is .Redraw
+        assert empty.message == "Nothing to undo: the reflog is empty"
+    }
+}

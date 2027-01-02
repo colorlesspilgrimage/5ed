@@ -108,7 +108,7 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
         }
         .PromptCancel => {
             fiveed.app.prompt.PromptState.close(mut s.prompt)
-            s.focus = fiveed.app.state.Focus.Editor
+            fiveed.app.git_panel.cancel_prompt(mut s)
             tui.Action.Redraw
         }
         .ToastDismiss => {
@@ -720,7 +720,9 @@ pub fn handle_msg(
         .GitRefresh => {
             let _ = fiveed.app.on_msg(mut s, msg)
             let root = s.root.clone()
-            let _ = fiveed.app.jobs.submit_git(mut s, mut jobs, root, 100u64, false)
+            let count = fiveed.app.jobs.git_commit_count(s.config.clone())
+            let graph = fiveed.app.jobs.git_graph(s.config.clone())
+            let _ = fiveed.app.jobs.submit_git(mut s, mut jobs, root, count, graph)
             tui.Action.Redraw
         }
         .BuildRefresh => {
@@ -730,6 +732,10 @@ pub fn handle_msg(
             tui.Action.Redraw
         }
         .PromptSubmit => {
+            if fiveed.app.git_panel.submit_prompt(mut s) {
+                let _ = drain_pending(mut s, mut jobs)
+                return tui.Action.Redraw
+            }
             if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Search {
                 let query = fiveed.app.prompt.PromptState.text(s.prompt)
                 fiveed.app.prompt.PromptState.close(mut s.prompt)
@@ -808,6 +814,28 @@ priv fn run_queued(
             .Some(_) => true,
             .None => false,
         },
+        .GitRun => {
+            let action_opt = s.git.pending.clone()
+            s.git.pending = Option.None
+            match action_opt {
+                .Some(action) => match (fiveed.app.jobs.submit_git_write(mut s, mut jobs, action)) {
+                    .Some(_) => true,
+                    .None => false,
+                },
+                .None => false,
+            }
+        }
+        .GitLoadMessage => {
+            let commit_opt = s.git.load_message.clone()
+            s.git.load_message = Option.None
+            match commit_opt {
+                .Some(commit) => match (fiveed.app.jobs.submit_git_message(mut s, mut jobs, commit)) {
+                    .Some(_) => true,
+                    .None => false,
+                },
+                .None => false,
+            }
+        }
         _ => false,
     }
 }

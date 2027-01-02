@@ -68,6 +68,23 @@ pub struct GitPanelState {
     pub error: str,
     pub loading: bool,
     pub command_log: str,
+    /// Commits marked with `C` for cherry-pick (`V`), in marking order.
+    pub marked: Vec<str>,
+    /// A write queued by a panel key for the job layer (`Msg.GitRun`).
+    pub pending: Option<fiveed.git.model.Action>,
+    /// A write waiting on the confirm dialog (`Msg.PromptSubmit`).
+    pub confirm: Option<fiveed.git.model.Action>,
+    /// Commit whose message the `r` prompt is rewording.
+    pub reword_commit: str,
+    /// Commit whose message is being loaded for the reword prompt
+    /// (`Msg.GitLoadMessage`).
+    pub load_message: Option<str>,
+    /// `m` was pressed: the next `c`, `a` or `s` continues, aborts or skips.
+    pub op_choice: bool,
+    /// `g` was pressed on this commit: the next `s`, `m` or `h` picks reset.
+    pub reset_commit: Option<str>,
+    /// The last write failed; the next snapshot notes a stopped operation.
+    pub stopped: bool,
 }
 
 /// A closed git panel.
@@ -91,6 +108,14 @@ pub fn GitPanelState.new() -> GitPanelState {
         error: "".clone(),
         loading: false,
         command_log: "".clone(),
+        marked: Vec.new<str>(),
+        pending: Option.None,
+        confirm: Option.None,
+        reword_commit: "".clone(),
+        load_message: Option.None,
+        op_choice: false,
+        reset_commit: Option.None,
+        stopped: false,
     }
 }
 
@@ -113,6 +138,14 @@ pub fn GitPanelState.close(mut s: GitPanelState) {
     s.preview_lines.clear()
     s.error = "".clone()
     s.loading = false
+    s.marked.clear()
+    s.pending = Option.None
+    s.confirm = Option.None
+    s.reword_commit = "".clone()
+    s.load_message = Option.None
+    s.op_choice = false
+    s.reset_commit = Option.None
+    s.stopped = false
 }
 
 /// Whether the panel needs a repository read (open with no snapshot and no
@@ -522,6 +555,422 @@ priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
     }
 }
 
+/// Append a line to the command log and show it in the message line.
+pub fn log(mut s: fiveed.app.state.State, text: str) {
+    s.git.command_log = "${s.git.command_log}${text}\n"
+    fiveed.app.state.State.note(mut s, text)
+}
+
+/// Append the output of a finished git command to the command log.
+pub fn record(mut s: fiveed.app.state.State, text: str) {
+    if text.len() > 0u64 {
+        s.git.command_log = "${s.git.command_log}${text}\n"
+    }
+}
+
+priv fn queue(mut s: fiveed.app.state.State, action: fiveed.git.model.Action) {
+    s.git.pending = Option.Some(action.clone())
+    s.pending.push(fiveed.app.state.Msg.GitRun)
+}
+
+priv fn ask_confirm(mut s: fiveed.app.state.State, question: str, action: fiveed.git.model.Action) {
+    s.git.confirm = Option.Some(action.clone())
+    fiveed.app.prompt.PromptState.ask(
+        mut s.prompt,
+        fiveed.app.prompt.PromptKind.Confirm,
+        question,
+        "",
+    )
+    s.focus = fiveed.app.state.Focus.Prompt
+}
+
+/// Sanitize `text` and cut it to `max` bytes (`clean_limited` in the reference).
+priv fn clean_limited(text: str, max: u64) -> str {
+    let clean = fiveed.app.state.safe_text(text)
+    if clean.len() <= max {
+        return clean
+    }
+    let end = clean.floor_char_boundary(max)
+    "${clean[0u64..end]}..."
+}
+
+/// A commit as the confirm questions and the command log show it.
+priv fn commit_shown(c: fiveed.git.history.Commit) -> str {
+    clean_limited("${c.short} ${c.subject}", 1024u64)
+}
+
+/// The commit under the Commits cursor and its index in the history list.
+priv fn selected_commit(s: fiveed.app.state.State) -> Option<(fiveed.git.history.Commit, u64)> {
+    let hash: str = match s.git.selected() {
+        .Some(row) => match row.item {
+            .Commit { id } => id,
+            _ => return Option.None,
+        },
+        .None => return Option.None,
+    }
+    match s.git.snapshot {
+        .Some(snap) => match fiveed.git.history.Info.find(snap.history.clone(), hash.clone()) {
+            .Some(index) => {
+                let commits = snap.history.commits
+                if index < commits.len() {
+                    Option.Some((commits[index].clone(), index))
+                } else {
+                    Option.None
+                }
+            }
+            .None => Option.None,
+        },
+        .None => Option.None,
+    }
+}
+
+/// The shown label of the commit with `hash`, falling back to the hash.
+priv fn commit_label(s: fiveed.app.state.State, hash: str) -> str {
+    match s.git.snapshot {
+        .Some(snap) => match fiveed.git.history.Info.find(snap.history.clone(), hash.clone()) {
+            .Some(i) => {
+                let commits = snap.history.commits
+                if i < commits.len() {
+                    commit_shown(commits[i].clone())
+                } else {
+                    hash
+                }
+            }
+            .None => hash,
+        },
+        .None => hash,
+    }
+}
+
+/// Whether the Files list has a staged change (`F` commits it as `fixup!`).
+priv fn has_staged(s: fiveed.app.state.State) -> bool {
+    match s.git.snapshot {
+        .Some(snap) => {
+            let rows = snap.lists.get(fiveed.git.model.ListKind.Files)
+            for i in 0..rows.len() {
+                match rows[i].item {
+                    .File { change } => if change.fully_staged() {
+                        return true
+                    },
+                    _ => (),
+                }
+            }
+            false
+        }
+        .None => false,
+    }
+}
+
+/// Refuse a rebase when a merge commit is among the commits it would rewrite:
+/// a rebase flattens merges.
+priv fn guard_no_merge(mut s: fiveed.app.state.State, index: u64) -> bool {
+    match s.git.snapshot {
+        .Some(snap) => {
+            let commits = snap.history.commits
+            let n = if index + 1u64 < commits.len() { index + 1u64 } else { commits.len() }
+            for i in 0..n {
+                if commits[i].parents > 1u64 {
+                    log(
+                        mut s,
+                        "There is a merge commit in the way: a rebase would flatten it. Use the shell for this",
+                    )
+                    return false
+                }
+            }
+            true
+        }
+        .None => false,
+    }
+}
+
+priv fn refuses_filter(mut s: fiveed.app.state.State) -> bool {
+    if s.git.filter.len() > 0u64 {
+        log(mut s, "The filter hides commits. Clear it first (Escape)")
+        true
+    } else {
+        false
+    }
+}
+
+/// `Ctrl+K` / `Ctrl+J`: swap the selected commit with the newer or older one.
+priv fn move_commit(mut s: fiveed.app.state.State, newer: bool) {
+    if refuses_filter(mut s) {
+        return
+    }
+    let picked = match selected_commit(s) {
+        .Some(p) => p,
+        .None => return,
+    }
+    let commit = picked.0
+    let index = picked.1
+    let count = s.git.rows().len()
+    if newer {
+        if index == 0u64 {
+            log(mut s, "That is the newest commit")
+            return
+        }
+    } else if index + 1u64 >= count {
+        log(mut s, "That is the oldest commit that is shown")
+        return
+    }
+    if !guard_no_merge(mut s, index) {
+        return
+    }
+    let step = if newer {
+        fiveed.git.history.Step.Newer
+    } else {
+        fiveed.git.history.Step.Older
+    }
+    let target = if newer { index - 1u64 } else { index + 1u64 }
+    let delta = target.to_i64() - s.git.cursor().to_i64()
+    s.git.move_cursor(delta)
+    queue(
+        mut s,
+        fiveed.git.model.Action.History {
+            edit: fiveed.git.history.Edit.Rebase { commit: commit.hash, step },
+        },
+    )
+}
+
+/// `g`: ask which reset mode; `s` soft, `m` mixed, `h` hard (asks again).
+priv fn ask_reset(mut s: fiveed.app.state.State) {
+    match selected_commit(s) {
+        .Some(picked) => {
+            let commit = picked.0
+            s.git.reset_commit = Option.Some(commit.hash.clone())
+            log(
+                mut s,
+                "Reset the current branch to:  ${commit_shown(commit)}\nReset to: s soft, m mixed, h hard",
+            )
+        }
+        .None => (),
+    }
+}
+
+/// `z`: undo the last move of the branch through the reflog.
+priv fn ask_undo(mut s: fiveed.app.state.State) {
+    let subject_opt: Option<str> = match s.git.snapshot {
+        .Some(snap) => snap.history.reflog.clone(),
+        .None => Option.None,
+    }
+    match subject_opt {
+        .None => log(mut s, "Nothing to undo: the reflog is empty"),
+        .Some(subject) => {
+            let how: str = match fiveed.git.history.undo_plan(subject.clone()) {
+                .Checkout { target: _ } => "back to the branch it left".clone(),
+                .Soft => "the changes stay staged".clone(),
+                .Keep => "git reset --keep".clone(),
+            }
+            let shown = clean_limited(subject.clone(), 1024u64)
+            ask_confirm(
+                mut s,
+                "Undo the last move of the branch (${how})?  ${shown}",
+                fiveed.git.model.Action.History {
+                    edit: fiveed.git.history.Edit.Undo { subject },
+                },
+            )
+        }
+    }
+}
+
+/// `C`: mark or unmark the selected commit for cherry-pick (`V`).
+priv fn mark_commit(mut s: fiveed.app.state.State) {
+    let picked = match selected_commit(s) {
+        .Some(p) => p,
+        .None => return,
+    }
+    let hash = picked.0.hash
+    let at: Option<u64> = Option.None
+    for i in 0..s.git.marked.len() {
+        if s.git.marked[i] == hash && at.is_none() {
+            at = Option.Some(i)
+        }
+    }
+    match at {
+        .Some(i) => {
+            let _ = try s.git.marked.remove(i)
+        }
+        .None => s.git.marked.push(hash),
+    }
+    let n = s.git.marked.len()
+    let plural = if n == 1u64 { "" } else { "s" }
+    log(mut s, "${n} commit${plural} marked. V picks them onto the current branch")
+}
+
+/// `V`: cherry-pick the marked commits, oldest first (commits not shown in the
+/// current list first, in marking order).
+priv fn paste_commits(mut s: fiveed.app.state.State) {
+    if refuses_filter(mut s) {
+        return
+    }
+    if s.git.marked.len() == 0u64 {
+        log(mut s, "No commit is marked. Mark commits with C")
+        return
+    }
+    let info = match s.git.snapshot {
+        .Some(snap) => snap.history.clone(),
+        .None => {
+            log(mut s, "No commit is marked. Mark commits with C")
+            return
+        }
+    }
+    let order: Vec<str> = Vec.new<str>()
+    for i in 0..s.git.marked.len() {
+        let hash = s.git.marked[i].clone()
+        if fiveed.git.history.Info.find(info.clone(), hash.clone()) is .None {
+            order.push(hash)
+        }
+    }
+    let n = info.commits.len()
+    let i = n
+    while i > 0u64 {
+        i = i - 1u64
+        let hash = info.commits[i].hash.clone()
+        let marked = false
+        for j in 0..s.git.marked.len() {
+            if s.git.marked[j] == hash {
+                marked = true
+            }
+        }
+        if marked {
+            order.push(hash)
+        }
+    }
+    s.git.marked.clear()
+    queue(
+        mut s,
+        fiveed.git.model.Action.History {
+            edit: fiveed.git.history.Edit.CherryPick { commits: order },
+        },
+    )
+}
+
+/// `r`: load the commit message, then open the reword prompt.
+priv fn ask_reword(mut s: fiveed.app.state.State) {
+    let picked = match selected_commit(s) {
+        .Some(p) => p,
+        .None => return,
+    }
+    if !guard_no_merge(mut s, picked.1) {
+        return
+    }
+    s.git.load_message = Option.Some(picked.0.hash)
+    s.pending.push(fiveed.app.state.Msg.GitLoadMessage)
+}
+
+priv fn split_message(message: str) -> (str, str) {
+    match std.text.find_sub_in(message, 0u64, message.len(), "\n") {
+        .Some(at) => {
+            let summary = message[0u64..at].clone()
+            let rest = message[at + 1u64..].clone()
+            let i: u64 = 0u64
+            while i < rest.len() {
+                let b = rest.byte(i)
+                if b == 10u8 || b == 13u8 {
+                    i = i + 1u64
+                } else {
+                    break
+                }
+            }
+            (summary, rest[i..].clone())
+        }
+        .None => (message.clone(), "".clone()),
+    }
+}
+
+priv fn combine_message(summary: str, description: str) -> str {
+    let desc = std.text.trim(description.clone())
+    if desc.len() == 0u64 {
+        summary.clone()
+    } else {
+        "${summary}\n\n${desc}"
+    }
+}
+
+/// Open the reword prompt for `commit` with its loaded full message split into
+/// the summary and the description.
+pub fn open_reword(mut s: fiveed.app.state.State, commit: str, message: str) {
+    let parts = split_message(message)
+    let summary = parts.0
+    let description = parts.1
+    fiveed.app.prompt.PromptState.ask(
+        mut s.prompt,
+        fiveed.app.prompt.PromptKind.GitReword,
+        "Reword   /   Tab description    Ctrl+Enter save",
+        summary,
+    )
+    tui.TextInputState.set_text(mut s.prompt.second, description)
+    s.git.reword_commit = commit.clone()
+    s.focus = fiveed.app.state.Focus.Prompt
+}
+
+/// Submit the open git prompt (`GitFilter`, `GitReword` or a git `Confirm`).
+/// Returns true when the prompt belonged to the git panel and was handled.
+pub fn submit_prompt(mut s: fiveed.app.state.State) -> bool {
+    if !s.prompt.open {
+        return false
+    }
+    match s.prompt.kind {
+        .GitFilter => {
+            let text = fiveed.app.prompt.PromptState.text(s.prompt)
+            fiveed.app.prompt.PromptState.close(mut s.prompt)
+            s.git.set_filter(text)
+            s.focus = fiveed.app.state.Focus.Git
+            true
+        }
+        .GitReword => {
+            let summary = fiveed.app.prompt.PromptState.text(s.prompt)
+            let description = fiveed.app.prompt.PromptState.second_text(s.prompt)
+            fiveed.app.prompt.PromptState.close(mut s.prompt)
+            s.focus = fiveed.app.state.Focus.Git
+            let commit = s.git.reword_commit.clone()
+            s.git.reword_commit = "".clone()
+            if commit.len() == 0u64 {
+                log(mut s, "The commit is gone. Refresh and try again")
+                return true
+            }
+            let message = combine_message(summary, description)
+            queue(
+                mut s,
+                fiveed.git.model.Action.History {
+                    edit: fiveed.git.history.Edit.Rebase {
+                        commit,
+                        step: fiveed.git.history.Step.Reword { message },
+                    },
+                },
+            )
+            true
+        }
+        .Confirm => {
+            let action_opt = s.git.confirm.clone()
+            match action_opt {
+                .Some(action) => {
+                    s.git.confirm = Option.None
+                    fiveed.app.prompt.PromptState.close(mut s.prompt)
+                    s.focus = fiveed.app.state.Focus.Git
+                    queue(mut s, action)
+                    true
+                }
+                .None => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Cancel the open git prompt: drop the pending confirm/reword and give the
+/// focus back to the git panel when it is still open.
+pub fn cancel_prompt(mut s: fiveed.app.state.State) {
+    s.git.confirm = Option.None
+    s.git.reword_commit = "".clone()
+    let git_open = s.git.open && s.overlay is .Some(.Git)
+    s.focus = if git_open {
+        fiveed.app.state.Focus.Git
+    } else {
+        fiveed.app.state.Focus.Editor
+    }
+}
+
 /// Panel-local key handling (`keys_git` passes unmatched keys here).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
     let code: u32 = 0u32
@@ -550,10 +999,94 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
             s.git.request_refresh()
             return tui.Action.Redraw
         }
-        // Ctrl+K / Ctrl+J move a commit (M6.5); other chords belong to 5ed.
+        if s.git.active is .Commits && (code == 'k' || code == 'K') {
+            move_commit(mut s, true)
+            return tui.Action.Redraw
+        }
+        if s.git.active is .Commits && (code == 'j' || code == 'J') {
+            move_commit(mut s, false)
+            return tui.Action.Redraw
+        }
+        // Other chords belong to 5ed.
         return tui.Action.None
     }
     if alt {
+        return tui.Action.None
+    }
+    // A second key finishes `m` (in-progress) or `g` (reset) choices.
+    if s.git.op_choice {
+        s.git.op_choice = false
+        let op_opt: Option<fiveed.git.ops.Op> = match s.git.snapshot {
+            .Some(snap) => snap.in_progress.clone(),
+            .None => Option.None,
+        }
+        match op_opt {
+            .Some(op) => {
+                if code == 'c' {
+                    queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Continue })
+                    return tui.Action.Redraw
+                }
+                if code == 'a' {
+                    queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Abort })
+                    return tui.Action.Redraw
+                }
+                if code == 's' {
+                    if op.skips() {
+                        queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Skip })
+                    } else {
+                        log(mut s, "A ${fiveed.git.ops.Op.name(op)} cannot be skipped")
+                    }
+                    return tui.Action.Redraw
+                }
+            }
+            .None => log(mut s, "No merge, rebase, cherry-pick or revert is in progress"),
+        }
+        return tui.Action.None
+    }
+    if s.git.reset_commit is .Some(_) {
+        let hash: str = match s.git.reset_commit {
+            .Some(h) => h.clone(),
+            .None => "".clone(),
+        }
+        s.git.reset_commit = Option.None
+        if code == 's' {
+            queue(
+                mut s,
+                fiveed.git.model.Action.History {
+                    edit: fiveed.git.history.Edit.Reset {
+                        commit: hash,
+                        mode: fiveed.git.history.Reset.Soft,
+                    },
+                },
+            )
+            return tui.Action.Redraw
+        }
+        if code == 'm' {
+            queue(
+                mut s,
+                fiveed.git.model.Action.History {
+                    edit: fiveed.git.history.Edit.Reset {
+                        commit: hash,
+                        mode: fiveed.git.history.Reset.Mixed,
+                    },
+                },
+            )
+            return tui.Action.Redraw
+        }
+        if code == 'h' {
+            let shown = commit_label(s, hash.clone())
+            ask_confirm(
+                mut s,
+                "HARD reset. Uncommitted changes are lost. Reset to:  ${shown}",
+                fiveed.git.model.Action.History {
+                    edit: fiveed.git.history.Edit.Reset {
+                        commit: hash,
+                        mode: fiveed.git.history.Reset.Hard,
+                    },
+                },
+            )
+            return tui.Action.Redraw
+        }
         return tui.Action.None
     }
     if code == terminal.KEY_DOWN || (code == 'j' && !shift) {
@@ -626,6 +1159,192 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
         }
         return tui.Action.Redraw
     }
+    // In-progress operations: `m` then `c` continue, `a` abort, `s` skip.
+    if code == 'm' && !shift {
+        let op_opt: Option<fiveed.git.ops.Op> = match s.git.snapshot {
+            .Some(snap) => snap.in_progress.clone(),
+            .None => Option.None,
+        }
+        match op_opt {
+            .Some(op) => {
+                s.git.op_choice = true
+                let skip = if op.skips() { ", s skip" } else { "" }
+                log(
+                    mut s,
+                    "A ${fiveed.git.ops.Op.name(op)} is in progress. c continue, a abort${skip}",
+                )
+            }
+            .None => log(mut s, "No merge, rebase, cherry-pick or revert is in progress"),
+        }
+        return tui.Action.Redraw
+    }
+    // `z` undoes the last move of the branch (reflog), in any box.
+    if code == 'z' && !shift {
+        ask_undo(mut s)
+        return tui.Action.Redraw
+    }
+    // Files box: `a` stages or unstages everything (refused while filtered).
+    if code == 'a' && !shift && s.git.active is .Files {
+        if s.git.filter.len() > 0u64 {
+            log(mut s, "Clear the filter first")
+        } else {
+            queue(mut s, fiveed.git.model.Action.All)
+        }
+        return tui.Action.Redraw
+    }
+    if s.git.active is .Commits {
+        // `C` marks the selected commit for cherry-pick; `V` picks the marked.
+        if code == 'C' {
+            mark_commit(mut s)
+            return tui.Action.Redraw
+        }
+        if code == 'V' {
+            paste_commits(mut s)
+            return tui.Action.Redraw
+        }
+        if code == 'g' && !shift {
+            ask_reset(mut s)
+            return tui.Action.Redraw
+        }
+        if code == 'r' && !shift {
+            ask_reword(mut s)
+            return tui.Action.Redraw
+        }
+        if code == 't' && !shift {
+            match selected_commit(s) {
+                .Some(picked) => {
+                    let commit = picked.0
+                    ask_confirm(
+                        mut s,
+                        "Revert the commit (a new commit that undoes it)?  ${commit_shown(commit.clone())}",
+                        fiveed.git.model.Action.History {
+                            edit: fiveed.git.history.Edit.Revert { commit: commit.hash },
+                        },
+                    )
+                }
+                .None => (),
+            }
+            return tui.Action.Redraw
+        }
+        if code == 'd' && !shift {
+            match selected_commit(s) {
+                .Some(picked) => {
+                    let commit = picked.0
+                    if guard_no_merge(mut s, picked.1) {
+                        ask_confirm(
+                            mut s,
+                            "Drop the commit? Its changes are lost from the branch.  ${commit_shown(commit.clone())}",
+                            fiveed.git.model.Action.History {
+                                edit: fiveed.git.history.Edit.Rebase {
+                                    commit: commit.hash,
+                                    step: fiveed.git.history.Step.Drop,
+                                },
+                            },
+                        )
+                    }
+                }
+                .None => (),
+            }
+            return tui.Action.Redraw
+        }
+        if code == 's' && !shift {
+            match selected_commit(s) {
+                .Some(picked) => {
+                    let commit = picked.0
+                    if guard_no_merge(mut s, picked.1) {
+                        ask_confirm(
+                            mut s,
+                            "Squash into the commit before it?  ${commit_shown(commit.clone())}",
+                            fiveed.git.model.Action.History {
+                                edit: fiveed.git.history.Edit.Rebase {
+                                    commit: commit.hash,
+                                    step: fiveed.git.history.Step.Squash,
+                                },
+                            },
+                        )
+                    }
+                }
+                .None => (),
+            }
+            return tui.Action.Redraw
+        }
+        if code == 'f' && !shift {
+            match selected_commit(s) {
+                .Some(picked) => {
+                    let commit = picked.0
+                    if guard_no_merge(mut s, picked.1) {
+                        ask_confirm(
+                            mut s,
+                            "Fix up into the commit before it (its message stays)?  ${commit_shown(commit.clone())}",
+                            fiveed.git.model.Action.History {
+                                edit: fiveed.git.history.Edit.Rebase {
+                                    commit: commit.hash,
+                                    step: fiveed.git.history.Step.Fixup,
+                                },
+                            },
+                        )
+                    }
+                }
+                .None => (),
+            }
+            return tui.Action.Redraw
+        }
+        if code == 'e' && !shift {
+            match selected_commit(s) {
+                .Some(picked) => {
+                    let commit = picked.0
+                    if guard_no_merge(mut s, picked.1) {
+                        queue(
+                            mut s,
+                            fiveed.git.model.Action.History {
+                                edit: fiveed.git.history.Edit.Rebase {
+                                    commit: commit.hash,
+                                    step: fiveed.git.history.Step.Edit,
+                                },
+                            },
+                        )
+                    }
+                }
+                .None => (),
+            }
+            return tui.Action.Redraw
+        }
+        if code == 'F' {
+            match selected_commit(s) {
+                .Some(picked) => {
+                    let commit = picked.0
+                    if !has_staged(s) {
+                        log(mut s, "Nothing is staged. Stage the changes first, then press F")
+                    } else {
+                        queue(
+                            mut s,
+                            fiveed.git.model.Action.History {
+                                edit: fiveed.git.history.Edit.FixupStaged { commit: commit.hash },
+                            },
+                        )
+                    }
+                }
+                .None => (),
+            }
+            return tui.Action.Redraw
+        }
+        if code == 32u32 {
+            match selected_commit(s) {
+                .Some(picked) => {
+                    let commit = picked.0
+                    ask_confirm(
+                        mut s,
+                        "Check out the commit? The head is detached.  ${commit_shown(commit.clone())}",
+                        fiveed.git.model.Action.History {
+                            edit: fiveed.git.history.Edit.Checkout { commit: commit.hash },
+                        },
+                    )
+                }
+                .None => (),
+            }
+            return tui.Action.Redraw
+        }
+    }
     if code == 'q' {
         close_panel(mut s)
         return tui.Action.Redraw
@@ -637,7 +1356,8 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
         }
         return tui.Action.None
     }
-    // Write commands (space, Enter, a, c, A, d, i, e, s, n, M, r, f, p, P, m,
-    // g, t, C, V, z, u, F, x) run through the job layer (M6.5).
+    // History rewrites, in-progress and undo keys are handled above; remaining
+    // write commands (Enter, c, A, i, n, M, p, P, u, x) run through the job
+    // layer (M6.5).
     tui.Action.None
 }

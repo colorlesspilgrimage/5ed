@@ -19,6 +19,16 @@ pub enum JobRequest {
     Shell { slot: u64, root: str, script: str, out: str },
     /// `project_reprint`: rewrite the loaded `project.5ed` canonically.
     Reprint { slot: u64, project: fiveed.project.project.Project },
+    /// Git panel history write: `Repository.execute` against the snapshot the
+    /// action was picked from.
+    GitWrite {
+        slot: u64,
+        root: str,
+        action: fiveed.git.model.Action,
+        snapshot: fiveed.git.model.Snapshot,
+    },
+    /// `r` in the Commits box: read the full message of `commit`.
+    GitMessage { slot: u64, root: str, commit: str },
 }
 
 /// One result drained on `Msg.JobReady(slot)`.
@@ -34,6 +44,11 @@ pub enum JobOutcome {
     /// failure in `message` (goes to `*messages*`); `ok` true carries the new
     /// canonical text for `Project.rewritten`.
     ProjectReprint { path: str, text: str, message: str, ok: bool },
+    /// A git write finished: `message` is the log summary, `error` the failure
+    /// (a conflict stops the rebase or cherry-pick and fails here).
+    GitWrite { message: str, error: str },
+    /// The full message of `commit` for the reword prompt.
+    GitMessage { commit: str, message: Option<str>, error: str },
 }
 
 /// A result tagged with the slot that asked for it (`0` for the disk check).
@@ -215,6 +230,65 @@ fn handle_request(
             let outcome = reprint_project(slot, project)
             emit(res, inbox, waker, JobReply { slot, outcome })
         }
+        .GitWrite { slot, root, action, snapshot } => {
+            let outcome = run_git_write(root, action, snapshot)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
+        .GitMessage { slot, root, commit } => {
+            let outcome = run_git_message(root, commit)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
+    }
+}
+
+/// Run one git history write off the UI thread (`Repository.execute`).
+pub fn run_git_write(
+    root: str,
+    action: fiveed.git.model.Action,
+    snapshot: fiveed.git.model.Snapshot,
+) -> JobOutcome needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys,
+} {
+    let opened = try fiveed.git.repo.Repository.open(root)
+    match opened {
+        .Ok(repo) => {
+            let executed = try fiveed.git.repo.Repository.execute(repo, action, snapshot)
+            fiveed.git.repo.Repository.close(move repo)
+            match executed {
+                .Ok(message) => JobOutcome.GitWrite { message, error: "" },
+                .Err(error) => JobOutcome.GitWrite {
+                    message: "",
+                    error: fiveed.git.process.GitError.message(error),
+                },
+            }
+        }
+        .Err(error) => JobOutcome.GitWrite {
+            message: "",
+            error: fiveed.git.process.GitError.message(error),
+        },
+    }
+}
+
+/// Read the full message of `commit` for the reword prompt.
+pub fn run_git_message(root: str, commit: str) -> JobOutcome needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys,
+} {
+    let cancel = std.tasks.CancelSource.new()
+    let result: Result<str, fiveed.git.process.GitError> = try {
+        let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(cancel))
+        defer fiveed.git.process.Runner.close(move runner)
+        Result.Ok(fiveed.git.history.commit_message_work(mut runner, root, commit.clone())?)
+    } catch {
+        error => Result.Err(error),
+    }
+    cancel.close()
+    match result {
+        .Ok(message) => JobOutcome.GitMessage { commit: commit.clone(), message: Option.Some(message), error: "" },
+        .Err(error) => JobOutcome.GitMessage {
+            commit: commit.clone(),
+            message: Option.None,
+            error: fiveed.git.process.GitError.message(error),
+        },
     }
 }
 
@@ -573,10 +647,21 @@ pub fn apply_reply(
         .Git { snapshot, error } => {
             match snapshot {
                 .Some(snap) => {
+                    let in_progress = snap.in_progress.clone()
                     s.git.snapshot = Option.Some(snap)
                     s.git.error = "".clone()
                     s.git.loading = false
                     fiveed.app.state.State.note(mut s, "Git refreshed")
+                    if s.git.stopped {
+                        match in_progress {
+                            .Some(op) => fiveed.app.state.State.note(
+                                mut s,
+                                "The ${fiveed.git.ops.Op.name(op)} stopped. Fix the conflicts in the files, stage them, then press m",
+                            ),
+                            .None => (),
+                        }
+                        s.git.stopped = false
+                    }
                 }
                 .None => {
                     s.git.snapshot = Option.None
@@ -663,6 +748,44 @@ pub fn apply_reply(
                 fiveed.app.state.State.note(mut s, "Reprinted ${path}")
             } else {
                 fiveed.app.state.State.note(mut s, message)
+            }
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .GitWrite { message, error } => {
+            if error.len() == 0u64 {
+                fiveed.app.git_panel.record(mut s, message.clone())
+                fiveed.app.state.State.note(mut s, message)
+                s.git.stopped = false
+            } else {
+                fiveed.app.git_panel.record(mut s, "git failed: ${error}")
+                fiveed.app.state.State.note(mut s, "git failed: ${error}")
+                s.git.stopped = true
+            }
+            let _ = finish_slot(mut s, slot)
+            // Read the repository again so the boxes show the result (or the
+            // stopped operation's `IN PROGRESS` row).
+            let root = match s.git.snapshot {
+                .Some(snap) => snap.root.clone(),
+                .None => s.root.clone(),
+            }
+            let count = git_commit_count(s.config.clone())
+            let graph = git_graph(s.config.clone())
+            s.git.request_refresh()
+            let _ = submit_git(mut s, mut jobs, root, count, graph)
+            true
+        }
+        .GitMessage { commit, message, error } => {
+            match message {
+                .Some(text) => fiveed.app.git_panel.open_reword(mut s, commit, text),
+                .None => {
+                    let why = if error.len() > 0u64 {
+                        error
+                    } else {
+                        "Cannot read the commit message".clone()
+                    }
+                    fiveed.app.git_panel.log(mut s, why)
+                }
             }
             let _ = finish_slot(mut s, slot)
             true
@@ -874,6 +997,88 @@ pub fn submit_reprint(
         .Err(_) => {
             let _ = finish_slot(mut s, slot)
             fiveed.app.state.State.note(mut s, "Reprint job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// `git_panel_commit_count` (`docs/config.md`): 300 by default, 1 to 5000.
+pub fn git_commit_count(config: fiveed.config.parse.Config) -> u64 {
+    match config.number("git_panel_commit_count") {
+        .Some(v) => {
+            let n = v.to_u64()
+            if n < 1u64 {
+                1u64
+            } else if n > 5000u64 {
+                5000u64
+            } else {
+                n
+            }
+        }
+        .None => 300u64,
+    }
+}
+
+/// `git_panel_graph` (`docs/config.md`): on by default.
+pub fn git_graph(config: fiveed.config.parse.Config) -> bool {
+    config.flag("git_panel_graph", true)
+}
+
+/// Submit a git history write (`Action.History` / `Action.Op` / `Action.All`)
+/// against the snapshot the panel is showing.
+pub fn submit_git_write(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    action: fiveed.git.model.Action,
+) -> Option<u64> {
+    let snapshot = match s.git.snapshot {
+        .Some(snap) => snap.clone(),
+        .None => {
+            fiveed.app.state.State.note(mut s, "The repository has not been read yet")
+            return Option.None
+        }
+    }
+    let root = snapshot.root.clone()
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.GitWrite, "git write")
+    s.git.loading = true
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.GitWrite {
+        slot,
+        root,
+        action: action.clone(),
+        snapshot,
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            s.git.loading = false
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Git job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// Submit a job that reads the full message of `commit` for the reword prompt.
+pub fn submit_git_message(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+    commit: str,
+) -> Option<u64> {
+    let root = match s.git.snapshot {
+        .Some(snap) => snap.root.clone(),
+        .None => s.root.clone(),
+    }
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.GitWrite, "git message")
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.GitMessage {
+        slot,
+        root,
+        commit: commit.clone(),
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Git job queue closed")
             Option.None
         }
     }

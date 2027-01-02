@@ -1097,3 +1097,63 @@ test "keys: project_reprint needs a project and queues when loaded" {
         check_invariants(s)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Git panel history dispatch
+// ---------------------------------------------------------------------------
+
+test "keys: git panel history keys dispatch through on_event" {
+    let state = keys_empty_state()?
+    let act = fiveed.app.keys.apply(mut state, fiveed.config.commands.Command.GitOpen)
+    assert act is .Redraw
+    assert state.focus is .Git
+    assert state.overlay is .Some(.Git)
+    // A synthetic snapshot is enough to route the Commits box keys.
+    let hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let lists = fiveed.git.model.Lists.new()
+    fiveed.git.model.Lists.push(mut lists, fiveed.git.model.ListKind.Commits, fiveed.git.model.Row {
+        label: "aaaaaaa first",
+        item: fiveed.git.model.Item.Commit { id: hash.clone() },
+        current: true,
+    })
+    let info = fiveed.git.history.Info.new()
+    info.commits.push(fiveed.git.history.Commit {
+        hash: hash.clone(),
+        short: "aaaaaaa",
+        parents: 1u64,
+        refs: "HEAD -> main",
+        subject: "first",
+    })
+    let snap = fiveed.git.model.Snapshot.new(
+        ".".clone(),
+        move lists,
+        false,
+        Vec.new<(str, str)>(),
+        fiveed.git.refs.Info.new(),
+        move info,
+        Option.None,
+    )
+    state.git.set_snapshot(move snap)
+    let bytes: [u8] = []
+    // '4' selects the Commits box, 'd' opens the drop confirm via handle_key.
+    assert fiveed.app.on_event(mut state, press(52u32, 0u8), bytes) is .Redraw
+    assert state.git.active is .Commits
+    assert fiveed.app.on_event(mut state, press(100u32, 0u8), bytes) is .Redraw
+    assert state.prompt.open
+    assert state.prompt.kind is .Confirm
+    assert std.text.contains(state.prompt.title, "Drop the commit? Its changes are lost from the branch.")
+    assert state.focus is .Prompt
+    // PromptCancel (Escape on the modal) cancels the confirm and leaves no queued action.
+    assert fiveed.app.on_msg(mut state, fiveed.app.state.Msg.PromptCancel) is .Redraw
+    assert !state.prompt.open
+    assert state.git.confirm is .None
+    assert state.git.pending is .None
+    // 'r' loads the commit message and queues Msg.GitLoadMessage.
+    assert fiveed.app.on_event(mut state, press(114u32, 0u8), bytes) is .Redraw
+    assert state.pending.len() == 1u64
+    match state.pending[0u64] {
+        .GitLoadMessage => (),
+        _ => assert false,
+    }
+    check_invariants(state)
+}
