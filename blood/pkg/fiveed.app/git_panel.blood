@@ -2106,6 +2106,7 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     if ctrl {
         if code == 'r' {
             s.git.request_refresh()
+            s.pending.push(fiveed.app.state.Msg.GitRefresh)
             return tui.Action.Redraw
         }
         if s.git.active is .Commits && (code == 'k' || code == 'K') {
@@ -2282,6 +2283,7 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
             }
         }
         s.git.request_refresh()
+        s.pending.push(fiveed.app.state.Msg.GitRefresh)
         return tui.Action.Redraw
     }
     // In-progress operations: `m` then `c` continue, `a` abort, `s` skip.

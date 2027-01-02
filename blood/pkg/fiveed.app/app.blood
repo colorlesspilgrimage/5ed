@@ -47,82 +47,13 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
             s.focus = fiveed.app.state.Focus.Editor
             tui.Action.Redraw
         }
-        .ListerPick(target) => {
-            if !s.listers.open {
-                return tui.Action.None
-            }
-            let kind = s.listers.kind
-            fiveed.app.listers.ListerState.close(mut s.listers)
-            s.focus = fiveed.app.state.Focus.Editor
-            match kind {
-                .Snippets => {
-                    let _ = fiveed.app.keys.expand_snippet(mut s, target)
-                    tui.Action.Redraw
-                }
-                .Commands => {
-                    let n = fiveed.config.commands.COMMANDS.len()
-                    if target < n {
-                        let act = fiveed.app.keys.apply(
-                            mut s,
-                            fiveed.config.commands.COMMANDS[target].id,
-                        )
-                        if act is .Quit { tui.Action.Quit } else { tui.Action.Redraw }
-                    } else {
-                        tui.Action.Redraw
-                    }
-                }
-                .Buffers => {
-                    let n = s.panels.len()
-                    for i in 0..n {
-                        if s.panels[i].id == target {
-                            s.active = i
-                            fiveed.app.agent_panel.note_editor_used(mut s.agents, target)
-                        }
-                    }
-                    tui.Action.Redraw
-                }
-                .Agents => {
-                    // The lister's target is an index into `agents.configured`,
-                    // not into the open panes: open (or focus) that agent's pane.
-                    match s.agents.configured.get_view(target) {
-                        .Some(agent) => {
-                            let name = agent.name.clone()
-                            match fiveed.app.agent_panel.AgentPanelState.open_pane(mut s.agents, name) {
-                                .Some(_) => {
-                                    s.overlay = Option.Some(fiveed.app.state.Panel.Agent)
-                                    s.focus = fiveed.app.state.Focus.Agent
-                                }
-                                .None => {
-                                    fiveed.app.state.State.note(mut s, "No free agent pane (limit 8)")
-                                }
-                            }
-                        }
-                        .None => {
-                            fiveed.app.state.State.note(mut s, "No agent configured")
-                        }
-                    }
-                    tui.Action.Redraw
-                }
-                .Jumps => {
-                    // The jump list / code index lister: `target` is the hit
-                    // index in `State.jump_list` (`jumps.follow`).
-                    let _ = fiveed.app.jumps.pick_lister(mut s, target)
-                    tui.Action.Redraw
-                }
-                .ProjectCommands => {
-                    let _ = fiveed.app.keys.pick_project_command(mut s, target)
-                    tui.Action.Redraw
-                }
-                .Files => {
-                    let _ = fiveed.app.keys.pick_file(mut s, target)
-                    tui.Action.Redraw
-                }
-                _ => tui.Action.Redraw,
-            }
-        }
+        .ListerPick(target) => fiveed.app.pick_lister(mut s, target),
         .PromptCancel => {
             fiveed.app.prompt.PromptState.close(mut s.prompt)
             fiveed.app.git_panel.cancel_prompt(mut s)
+            if s.focus is fiveed.app.state.Focus.Prompt {
+                s.focus = fiveed.app.state.Focus.Editor
+            }
             tui.Action.Redraw
         }
         .ToastDismiss => {
@@ -162,6 +93,83 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
     }
 }
 
+
+/// Apply a lister pick: close the lister and run the row's action. `target` is
+/// the row's payload (command index, buffer id, agent index, jump hit).
+pub fn pick_lister(mut s: fiveed.app.state.State, target: u64) -> tui.Action {
+    if !s.listers.open {
+        return tui.Action.None
+    }
+    let kind = s.listers.kind
+    fiveed.app.listers.ListerState.close(mut s.listers)
+    s.focus = fiveed.app.state.Focus.Editor
+    match kind {
+        .Snippets => {
+            let _ = fiveed.app.keys.expand_snippet(mut s, target)
+            tui.Action.Redraw
+        }
+        .Commands => {
+            let n = fiveed.config.commands.COMMANDS.len()
+            if target < n {
+                let act = fiveed.app.keys.apply(
+                    mut s,
+                    fiveed.config.commands.COMMANDS[target].id,
+                )
+                if act is .Quit { tui.Action.Quit } else { tui.Action.Redraw }
+            } else {
+                tui.Action.Redraw
+            }
+        }
+        .Buffers => {
+            let n = s.panels.len()
+            for i in 0..n {
+                if s.panels[i].id == target {
+                    s.active = i
+                    fiveed.app.agent_panel.note_editor_used(mut s.agents, target)
+                }
+            }
+            tui.Action.Redraw
+        }
+        .Agents => {
+            // The lister's target is an index into `agents.configured`,
+            // not into the open panes: open (or focus) that agent's pane.
+            match s.agents.configured.get_view(target) {
+                .Some(agent) => {
+                    let name = agent.name.clone()
+                    match fiveed.app.agent_panel.AgentPanelState.open_pane(mut s.agents, name) {
+                        .Some(_) => {
+                            s.overlay = Option.Some(fiveed.app.state.Panel.Agent)
+                            s.focus = fiveed.app.state.Focus.Agent
+                        }
+                        .None => {
+                            fiveed.app.state.State.note(mut s, "No free agent pane (limit 8)")
+                        }
+                    }
+                }
+                .None => {
+                    fiveed.app.state.State.note(mut s, "No agent configured")
+                }
+            }
+            tui.Action.Redraw
+        }
+        .Jumps => {
+            // The jump list / code index lister: `target` is the hit
+            // index in `State.jump_list` (`jumps.follow`).
+            let _ = fiveed.app.jumps.pick_lister(mut s, target)
+            tui.Action.Redraw
+        }
+        .ProjectCommands => {
+            let _ = fiveed.app.keys.pick_project_command(mut s, target)
+            tui.Action.Redraw
+        }
+        .Files => {
+            let _ = fiveed.app.keys.pick_file(mut s, target)
+            tui.Action.Redraw
+        }
+        _ => tui.Action.Redraw,
+    }
+}
+
 /// `tui.run` event callback: keys, mouse, paste and resize.
 ///
 /// Agent-pane input cannot reach the live `Session` from here (callbacks are
@@ -170,15 +178,31 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
 pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) -> tui.Action {
     match ev {
         .Key { .. } => match s.focus {
-            .Git => fiveed.app.git_panel.handle_key(mut s, ev),
-            .Build => fiveed.app.build_panel.handle_key(mut s, ev),
+            .Git => {
+                // Panel-local keys first, then the `keys_git` map.
+                let act = fiveed.app.git_panel.handle_key(mut s, ev)
+                if act is .None {
+                    fiveed.app.keys.on_key(mut s, ev)
+                } else {
+                    act
+                }
+            }
+            .Build => {
+                let act = fiveed.app.build_panel.handle_key(mut s, ev)
+                if act is .None {
+                    fiveed.app.keys.on_key(mut s, ev)
+                } else {
+                    act
+                }
+            }
             .Agent => agent_key(mut s, ev),
+            .Prompt => prompt_key(mut s, ev),
+            .Lister => lister_key(mut s, ev),
             .Editor => {
                 note_editor_active(mut s)
                 let _ = fiveed.app.agent_panel.note_editor_input(mut s)
                 fiveed.app.keys.on_key(mut s, ev)
             }
-            _ => fiveed.app.keys.on_key(mut s, ev),
         },
         .Mouse { kind, button, col, row, mods } => {
             let _ = (button, mods)
@@ -230,6 +254,104 @@ pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) 
             }
         }
         .Resize { .. } => tui.Action.Redraw,
+        _ => tui.Action.None,
+    }
+}
+
+/// Keys in an open minibox: typing goes to the active input (Tab switches to
+/// the second input when the prompt has one), Return submits, Escape cancels.
+priv fn prompt_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    if !s.prompt.open {
+        s.focus = fiveed.app.state.Focus.Editor
+        return tui.Action.None
+    }
+    match ev {
+        .Key { code, mods, kind } => {
+            if kind == terminal.KEY_RELEASE {
+                return tui.Action.None
+            }
+            if s.prompt.kind is fiveed.app.prompt.PromptKind.Confirm {
+                if code == terminal.KEY_ENTER && (mods & terminal.MOD_CTRL) == 0 {
+                    return confirm_prompt(mut s)
+                }
+                if code == terminal.KEY_ESCAPE && (mods & terminal.MOD_CTRL) == 0 {
+                    return fiveed.app.on_msg(mut s, fiveed.app.state.Msg.PromptCancel)
+                }
+                return tui.Action.None
+            }
+            let two = fiveed.app.prompt.needs_second(s.prompt.kind)
+            if two && code == terminal.KEY_TAB && (mods & terminal.MOD_CTRL) == 0 {
+                s.prompt.active_second = !s.prompt.active_second
+                return tui.Action.Redraw
+            }
+            let action = if two && s.prompt.active_second {
+                s.prompt.second.handle_key(tui.KeyEvent { code, mods, kind })
+            } else {
+                s.prompt.input.handle_key(tui.KeyEvent { code, mods, kind })
+            }
+            match action {
+                .Submit => {
+                    // The job session lives in `handle_msg`; queue the submit
+                    // and let the loop run it with `jobs` in hand.
+                    s.pending.push(fiveed.app.state.Msg.PromptSubmit)
+                    tui.Action.Redraw
+                }
+                .Cancel => fiveed.app.on_msg(mut s, fiveed.app.state.Msg.PromptCancel),
+                .Changed => tui.Action.Redraw,
+                .None => tui.Action.None,
+            }
+        }
+        _ => tui.Action.None,
+    }
+}
+
+/// Keys inside an open lister (docs/using.md): type to filter, Up/Down move,
+/// PageUp/PageDown page, Return picks, Escape leaves.
+priv fn lister_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    if !s.listers.open {
+        s.focus = fiveed.app.state.Focus.Editor
+        return tui.Action.None
+    }
+    match ev {
+        .Key { code, mods, kind } => {
+            if kind == terminal.KEY_RELEASE {
+                return tui.Action.None
+            }
+            let plain = (mods & tui.engine.KEY_MOD_MASK) == 0
+            if code == terminal.KEY_ESCAPE && (mods & terminal.MOD_CTRL) == 0 {
+                return fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerDismiss)
+            }
+            if code == terminal.KEY_UP || code == terminal.KEY_DOWN {
+                if plain {
+                    let delta: i64 = if code == terminal.KEY_UP { -1i64 } else { 1i64 }
+                    fiveed.app.listers.ListerState.move_by(mut s.listers, delta)
+                }
+                return tui.Action.Redraw
+            }
+            if code == terminal.KEY_PAGE_UP || code == terminal.KEY_PAGE_DOWN {
+                if plain {
+                    let page: i64 = if code == terminal.KEY_PAGE_UP { -9i64 } else { 9i64 }
+                    fiveed.app.listers.ListerState.move_by(mut s.listers, page)
+                }
+                return tui.Action.Redraw
+            }
+            if (code == terminal.KEY_ENTER || code == terminal.KEY_TAB) && plain {
+                match fiveed.app.listers.ListerState.target(s.listers) {
+                    .Some(target) => return pick_lister(mut s, target),
+                    .None => return tui.Action.None,
+                }
+            }
+            let action = s.listers.query.handle_key(tui.KeyEvent { code, mods, kind })
+            match action {
+                .Changed => {
+                    let text = s.listers.query.text()
+                    fiveed.app.listers.ListerState.set_query(mut s.listers, text)
+                    tui.Action.Redraw
+                }
+                .Cancel => fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerDismiss),
+                _ => tui.Action.None,
+            }
+        }
         _ => tui.Action.None,
     }
 }
@@ -594,7 +716,23 @@ pub fn load_state() -> fiveed.app.state.State needs {
     let s = fiveed.app.state.State.default_state()?
     let config_result = try fiveed.config.paths.Paths.load(paths, "config.5ed")
     let s = match config_result {
-        .Ok(config) => fiveed.app.state.State.new(config),
+        .Ok(config) => {
+            // `bindings.5ed` replaces every key binding except the always-bound
+            // ones (docs/bindings.md); layer it over the config assignments so
+            // `Bindings.load` sees its `keys_*` entries.
+            let with_bindings = match paths.find("bindings.5ed") {
+                .Some(_) => match (try fiveed.config.paths.Paths.load(paths, "bindings.5ed")) {
+                    .Ok(bindings) => fiveed.config.parse.Config.appended(config, bindings),
+                    .Err(error) => {
+                        let e = fiveed.app.state.State.note(mut s, "bindings: ${error.message}")
+                        let _ = e
+                        config
+                    }
+                },
+                .None => config,
+            }
+            fiveed.app.state.State.new(with_bindings)
+        }
         .Err(error) => {
             let e = fiveed.app.state.State.note(mut s, "config: ${error.message}")
             let _ = e
@@ -623,6 +761,130 @@ pub fn load_state() -> fiveed.app.state.State needs {
         }
     }
     s
+}
+
+/// Run the file work `apply` queued (it has no capabilities): saves, save-as,
+/// renames, deletes and directories. Returns true when anything ran.
+pub fn flush_file_ops(mut s: fiveed.app.state.State) -> bool needs { std.sys.Fs } {
+    let any = false
+    let n = s.panels.len()
+    while s.file_saves.len() > 0u64 {
+        let id = s.file_saves[0]
+        let _ = s.file_saves.try_remove(0u64)
+        for i in 0..n {
+            if s.panels[i].id == id {
+                let ok: bool = try {
+                    fiveed.core.file.Document.save(mut s.panels[i].doc)?
+                    true
+                } catch {
+                    e => {
+                        fiveed.app.state.State.note(
+                            mut s,
+                            "Save failed: ${std.sys.IoKind.message(e.kind)}",
+                        )
+                        false
+                    }
+                }
+                if ok {
+                    fiveed.app.state.State.note(mut s, "Saved")
+                    any = true
+                }
+            }
+        }
+    }
+    while s.file_save_as.len() > 0u64 {
+        let pair = s.file_save_as[0].clone()
+        let _ = s.file_save_as.try_remove(0u64)
+        for i in 0..n {
+            if s.panels[i].id == pair.0 {
+                let ok: bool = try {
+                    fiveed.core.file.Document.save_new(mut s.panels[i].doc, pair.1.clone())?
+                    true
+                } catch {
+                    e => {
+                        fiveed.app.state.State.note(
+                            mut s,
+                            "Save failed: ${std.sys.IoKind.message(e.kind)}",
+                        )
+                        false
+                    }
+                }
+                if ok {
+                    fiveed.app.state.State.note(mut s, "Saved")
+                    any = true
+                }
+            }
+        }
+    }
+    while s.file_renames.len() > 0u64 {
+        let pair = s.file_renames[0].clone()
+        let _ = s.file_renames.try_remove(0u64)
+        for i in 0..n {
+            if s.panels[i].id == pair.0 {
+                let ok: bool = try {
+                    fiveed.core.file.Document.rename(mut s.panels[i].doc, pair.1.clone())?
+                    true
+                } catch {
+                    e => {
+                        fiveed.app.state.State.note(
+                            mut s,
+                            "Rename failed: ${std.sys.IoKind.message(e.kind)}",
+                        )
+                        false
+                    }
+                }
+                if ok {
+                    fiveed.app.state.State.note(mut s, "Renamed")
+                    any = true
+                }
+            }
+        }
+    }
+    while s.file_deletes.len() > 0u64 {
+        let id = s.file_deletes[0]
+        let _ = s.file_deletes.try_remove(0u64)
+        for i in 0..n {
+            if s.panels[i].id == id {
+                let ok: bool = try {
+                    fiveed.core.file.Document.delete(mut s.panels[i].doc)?
+                    true
+                } catch {
+                    e => {
+                        fiveed.app.state.State.note(
+                            mut s,
+                            "Delete failed: ${std.sys.IoKind.message(e.kind)}",
+                        )
+                        false
+                    }
+                }
+                if ok {
+                    fiveed.app.state.State.note(mut s, "Deleted")
+                    any = true
+                }
+            }
+        }
+    }
+    while s.file_mkdirs.len() > 0u64 {
+        let path = s.file_mkdirs[0].clone()
+        let _ = s.file_mkdirs.try_remove(0u64)
+        let ok: bool = try {
+            std.sys.Fs.create_dir(path.clone())?
+            true
+        } catch {
+            e => {
+                fiveed.app.state.State.note(
+                    mut s,
+                    "Make directory failed: ${std.sys.IoKind.message(e.kind)}",
+                )
+                false
+            }
+        }
+        if ok {
+            fiveed.app.state.State.note(mut s, "Made directory")
+            any = true
+        }
+    }
+    any
 }
 
 /// Run the shell on a hosted terminal until quit, with the background job
@@ -681,6 +943,7 @@ pub fn run(
                 let now_ns: u64 = std.perf.now_ns()
                 let _ = fiveed.app.run_step(mut sess, mut s, now_ns)
                 let _ = ticker.tick(s)
+                let _ = fiveed.app.flush_file_ops(mut s)
                 fiveed.app.draw_frame(mut s, mut v)
             } },
             { mut s, move msg => handle_msg(mut s, mut jobs, msg) },
@@ -717,6 +980,185 @@ pub fn run(
     status
 }
 
+
+/// Confirm dialog answered with Return: `default_try_exit` (quit anyway) or
+/// project command approval. Returns `.None` when the confirm answers neither.
+pub fn confirm_prompt(mut s: fiveed.app.state.State) -> tui.Action {
+    if !(s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Confirm) {
+        return tui.Action.None
+    }
+    if s.exit_confirm {
+        s.exit_confirm = false
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        s.quit = true
+        return tui.Action.Quit
+    }
+    if s.project_confirm is .Some(_) {
+        let name: str = match s.project_confirm {
+            .Some(n) => n.clone(),
+            .None => "".clone(),
+        }
+        s.project_confirm = Option.None
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        match s.project {
+            .Some(p) => {
+                let next = p.clone()
+                fiveed.project.project.Project.approve(mut next)
+                s.project = Option.Some(next)
+                s.project_command = Option.Some(name)
+                s.pending.push(fiveed.app.state.Msg.ProjectCommand)
+            }
+            .None => (),
+        }
+        // `Msg.ProjectCommand` is queued; the caller's `drain_pending` (or the
+        // loop's no-op round after a key) submits it with `jobs` in hand.
+        return tui.Action.Redraw
+    }
+    tui.Action.None
+}
+
+
+/// The rest of a prompt submit (`search`, `execute_any_cli`, `multi_paste`,
+/// git prompts): runs with the job session in hand. `.None` when no open
+/// prompt claimed the submit.
+pub fn submit_prompt(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+) -> tui.Action {
+    if fiveed.app.git_panel.submit_prompt(mut s) {
+        let _ = drain_pending(mut s, mut jobs)
+        return tui.Action.Redraw
+    }
+    if s.prompt.open && s.prompt.kind is fiveed.app.prompt.PromptKind.GotoLine {
+        let raw = fiveed.app.prompt.PromptState.text(s.prompt)
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        let line: u64 = try {
+            std.text.parse_u64(std.text.trim(raw))?
+        } catch {
+            _ => 0u64,
+        }
+        if line > 0u64 && s.panels.len() > 0u64 {
+            let i = fiveed.app.state.State.active_index(s)
+            let b = s.panels[i].doc.buffer
+            let count = b.line_count()
+            let row = if line > count { count - 1u64 } else { line - 1u64 }
+            s.panels[i].view.cursor = b.start(row)
+            s.panels[i].top = if row > 2u64 { row - 2u64 } else { 0u64 }
+        }
+        return tui.Action.Redraw
+    }
+    if s.prompt.open && s.prompt.kind is fiveed.app.prompt.PromptKind.BufferName {
+        let raw = fiveed.app.prompt.PromptState.text(s.prompt)
+        let title = s.prompt.title.clone()
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        let text = std.text.trim(raw)
+        if text.len() == 0u64 {
+            return tui.Action.Redraw
+        }
+        let path = fiveed.app.jumps.resolve(s, text.clone())
+        let i = fiveed.app.state.State.active_index(s)
+        let id = s.panels[i].id
+        if title == "Open file" || title == "Open file in other panel" {
+            let pane = if title == "Open file in other panel" {
+                fiveed.app.jumps.OPEN_OTHER
+            } else {
+                fiveed.app.jumps.OPEN_ACTIVE
+            }
+            fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                paths: fiveed.app.jumps.one(path),
+                pane,
+                line: 0u64,
+                column: 0u64,
+                jump: false,
+                on_fail: "File not found".clone(),
+            })
+        } else if title == "Save as" {
+            s.file_save_as.push((id, path))
+        } else if title == "Rename file" {
+            s.file_renames.push((id, path))
+        } else if title == "Delete file" {
+            s.file_deletes.push(id)
+        } else if title == "Make directory" {
+            s.file_mkdirs.push(path)
+        }
+        return tui.Action.Redraw
+    }
+    if s.prompt.open && s.prompt.kind is fiveed.app.prompt.PromptKind.Command {
+        let raw = fiveed.app.prompt.PromptState.text(s.prompt)
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        let name = std.text.trim(raw)
+        match fiveed.app.keys.command_by_name(name.clone()) {
+            .Some(cmd) => return fiveed.app.keys.apply(mut s, cmd),
+            .None => {
+                fiveed.app.state.State.note(mut s, "Unknown command: ${name}")
+                return tui.Action.Redraw
+            }
+        }
+    }
+    if s.prompt.open && s.prompt.kind is fiveed.app.prompt.PromptKind.Replace {
+        let find = fiveed.app.prompt.PromptState.text(s.prompt)
+        let repl = fiveed.app.prompt.PromptState.second_text(s.prompt)
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        let n = fiveed.app.keys.replace_all_active(mut s, find, repl)
+        fiveed.app.state.State.note(mut s, "Replaced ${n} occurrences")
+        return tui.Action.Redraw
+    }
+    if s.prompt.open && s.prompt.kind is fiveed.app.prompt.PromptKind.ReverseSearch {
+        let query = fiveed.app.prompt.PromptState.text(s.prompt)
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        if query.len() > 0u64 {
+            let _ = fiveed.app.jobs.submit_search(mut s, mut jobs, query)
+        }
+        return tui.Action.Redraw
+    }
+    if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Search {
+        let query = fiveed.app.prompt.PromptState.text(s.prompt)
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        if query.len() > 0u64 {
+            let _ = fiveed.app.jobs.submit_search(mut s, mut jobs, query)
+        }
+        return tui.Action.Redraw
+    }
+    if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.ExecuteCli {
+        let out = fiveed.app.prompt.PromptState.text(s.prompt)
+        let command = fiveed.app.prompt.PromptState.second_text(s.prompt)
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        if command.len() > 0u64 {
+            let name = if out.len() > 0u64 { out.clone() } else { "*dump*".clone() }
+            s.last_cli = Option.Some(fiveed.app.state.CliSpec {
+                out: name.clone(),
+                command: command.clone(),
+            })
+            let _ = fiveed.app.jobs.submit_cli(mut s, mut jobs, name, command)
+        } else {
+            fiveed.app.state.State.note(mut s, "No command")
+        }
+        return tui.Action.Redraw
+    }
+    if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.MultiPasteCount {
+        let raw = fiveed.app.prompt.PromptState.text(s.prompt)
+        fiveed.app.prompt.PromptState.close(mut s.prompt)
+        s.focus = fiveed.app.state.Focus.Editor
+        let count: u64 = try {
+            std.text.parse_u64(std.text.trim(raw))?
+        } catch {
+            _ => 0u64,
+        }
+        let _ = fiveed.app.keys.start_multi_paste(mut s, count)
+        return tui.Action.Redraw
+    }
+    tui.Action.None
+}
+
 /// Message update with the job session: submits jobs and drains replies.
 pub fn handle_msg(
     mut s: fiveed.app.state.State,
@@ -746,82 +1188,20 @@ pub fn handle_msg(
             tui.Action.Redraw
         }
         .PromptSubmit => {
-            // The shared `Confirm` dialog answers two flows of this stream:
-            // `default_try_exit` (quit anyway) and project command approval
-            // (`build.rs::approve_project`).
-            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Confirm {
-                if s.exit_confirm {
-                    s.exit_confirm = false
-                    fiveed.app.prompt.PromptState.close(mut s.prompt)
-                    s.focus = fiveed.app.state.Focus.Editor
-                    s.quit = true
-                    return tui.Action.Quit
-                }
-                if s.project_confirm is .Some(_) {
-                    let name: str = match s.project_confirm {
-                        .Some(n) => n.clone(),
-                        .None => "".clone(),
-                    }
-                    s.project_confirm = Option.None
-                    fiveed.app.prompt.PromptState.close(mut s.prompt)
-                    s.focus = fiveed.app.state.Focus.Editor
-                    match s.project {
-                        .Some(p) => {
-                            let next = p.clone()
-                            fiveed.project.project.Project.approve(mut next)
-                            s.project = Option.Some(next)
-                            s.project_command = Option.Some(name)
-                            s.pending.push(fiveed.app.state.Msg.ProjectCommand)
-                        }
-                        .None => (),
-                    }
-                    let _ = drain_pending(mut s, mut jobs)
-                    return tui.Action.Redraw
-                }
+            let confirmed = fiveed.app.confirm_prompt(mut s)
+            if confirmed is .Quit {
+                return tui.Action.Quit
             }
-            if fiveed.app.git_panel.submit_prompt(mut s) {
+            if confirmed is .Redraw {
                 let _ = drain_pending(mut s, mut jobs)
                 return tui.Action.Redraw
             }
-            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Search {
-                let query = fiveed.app.prompt.PromptState.text(s.prompt)
-                fiveed.app.prompt.PromptState.close(mut s.prompt)
-                s.focus = fiveed.app.state.Focus.Editor
-                if query.len() > 0u64 {
-                    let _ = fiveed.app.jobs.submit_search(mut s, mut jobs, query)
-                }
-                return tui.Action.Redraw
+            let handled = fiveed.app.submit_prompt(mut s, mut jobs)
+            if handled is .None {
+                fiveed.app.on_msg(mut s, msg)
+            } else {
+                handled
             }
-            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.ExecuteCli {
-                let out = fiveed.app.prompt.PromptState.text(s.prompt)
-                let command = fiveed.app.prompt.PromptState.second_text(s.prompt)
-                fiveed.app.prompt.PromptState.close(mut s.prompt)
-                s.focus = fiveed.app.state.Focus.Editor
-                if command.len() > 0u64 {
-                    let name = if out.len() > 0u64 { out.clone() } else { "*dump*".clone() }
-                    s.last_cli = Option.Some(fiveed.app.state.CliSpec {
-                        out: name.clone(),
-                        command: command.clone(),
-                    })
-                    let _ = fiveed.app.jobs.submit_cli(mut s, mut jobs, name, command)
-                } else {
-                    fiveed.app.state.State.note(mut s, "No command")
-                }
-                return tui.Action.Redraw
-            }
-            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.MultiPasteCount {
-                let raw = fiveed.app.prompt.PromptState.text(s.prompt)
-                fiveed.app.prompt.PromptState.close(mut s.prompt)
-                s.focus = fiveed.app.state.Focus.Editor
-                let count: u64 = try {
-                    std.text.parse_u64(std.text.trim(raw))?
-                } catch {
-                    _ => 0u64,
-                }
-                let _ = fiveed.app.keys.start_multi_paste(mut s, count)
-                return tui.Action.Redraw
-            }
-            fiveed.app.on_msg(mut s, msg)
         }
         .ProjectReprint => {
             let _ = fiveed.app.on_msg(mut s, msg)
@@ -889,6 +1269,18 @@ priv fn run_queued(
                 .None => false,
             }
         }
+        .GitRefresh => {
+            let root = match s.git.snapshot {
+                .Some(snap) => snap.root.clone(),
+                .None => s.root.clone(),
+            }
+            let count = fiveed.app.jobs.git_commit_count(s.config.clone())
+            let graph = fiveed.app.jobs.git_graph(s.config.clone())
+            match (fiveed.app.jobs.submit_git(mut s, mut jobs, root, count, graph)) {
+                .Some(_) => true,
+                .None => false,
+            }
+        }
         .GitLoadMessage => {
             let commit_opt = s.git.load_message.clone()
             s.git.load_message = Option.None
@@ -923,6 +1315,10 @@ priv fn run_queued(
         .OpenAllCode => match (fiveed.app.jobs.submit_open_all(mut s, mut jobs)) {
             .Some(_) => true,
             .None => false,
+        },
+        .PromptSubmit => match (submit_prompt(mut s, mut jobs)) {
+            .None => false,
+            _ => true,
         },
         _ => false,
     }

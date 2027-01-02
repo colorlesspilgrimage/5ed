@@ -50,6 +50,9 @@ pub struct PromptState {
     pub title: str,
     pub input: tui.TextInputState,
     pub second: tui.TextInputState,
+    /// When the prompt has two inputs: `true` when keys go to `second` (Tab
+    /// switches between them).
+    pub active_second: bool,
 }
 
 /// A closed prompt with empty inputs.
@@ -60,6 +63,7 @@ pub fn PromptState.new() -> PromptState {
         title: "".clone(),
         input: tui.TextInputState.single_line(),
         second: tui.TextInputState.single_line(),
+        active_second: false,
     }
 }
 
@@ -77,6 +81,7 @@ pub fn PromptState.ask(mut s: PromptState, kind: PromptKind, title: str, initial
     }
     s.input.set_text(initial.clone())
     s.second.clear()
+    s.active_second = false
 }
 
 /// Close the minibox and clear its inputs.
@@ -84,6 +89,7 @@ pub fn PromptState.close(mut s: PromptState) {
     s.open = false
     s.input.clear()
     s.second.clear()
+    s.active_second = false
 }
 
 /// The text typed into the primary input.

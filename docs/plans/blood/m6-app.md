@@ -512,7 +512,7 @@ signatures.
 | --- | --- | --- | --- |
 | using | command lister, project command lister | `listers.blood`, `keys.blood` | M6.3 lister frames; `keys_test` |
 | using | cursor and mark, moving | `editor.blood`, `keys.blood` | M6.2 goldens |
-| using | panels and buffers (split, switch, swap, close, save/reload) | `state.blood`, `editor.blood`, `keys.blood` | M6.1 `keys_test`, M6.2 two-pane golden |
+| using | panels and buffers (split, switch, swap, close, save/reload) | `state.blood`, `editor.blood`, `keys.blood`, `app.blood` | M6.1 `keys_test`, M6.2 two-pane golden; `save`/`save_all_dirty_buffers` queue the pane and `flush_file_ops` writes it with `Document.save`/`save_new` (`keys_test`, `input_test`) |
 | using | search and replace (incremental, replace step) | `editor.blood`, `prompt.blood`, `listers.blood` | M6.2/M6.3/M6.4 |
 | using | build panel and jumps | `build_panel.blood`, `jumps.blood`, `jobs.blood` | M6.3 build frame; M6.5 job; catch-up: build-panel jumps record the jump stack (`jumps_test`) |
 | using | undo / redo | `fiveed.core` (done), `keys.blood` | core tests + M6.1 |
@@ -532,7 +532,7 @@ signatures.
 | agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `agent_panel.blood`, `editor.blood`, `draw.blood`, `jobs.blood`, `app.blood` | reload check in M6.5; catch-up: `follow_test` (watcher filters/caps/open-once, replay timing/caps/line-by-line/strike/fade, agent dots/working/idle, pty selection click/double/triple/drag/copy, follow and selection goldens) and `wire_test` (Session wired into `run`: spawn, ticks, watcher poll, key/mouse/copy/paste routing, follow toggle, disk-reload replay) |
 | bindings | `bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*` | `fiveed.config.bindings` (done), `keys.blood`, `state.blood` | M6.1 `keys_test` |
 | keys | every default binding in `keys_global`/`keys_file`/`keys_code` resolves | `keys.blood` + `ship_files/bindings.5ed` | M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh |
-| commands | every command reachable from the command lister | `keys.blood`, `listers.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame; only `write_text_input`/`write_text_and_auto_indent` remain explicit no-ops (audit below) |
+| commands | every command reachable from the command lister | `keys.blood`, `listers.blood`, `app.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame; every bound command is live (audit below); `write_text_input`/`write_text_and_auto_indent` are dispatched through `on_key_matched`/`type_text` (`input_test`) |
 | config | `mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files` | `state.blood`, `editor.blood`, `git_panel.blood` | M6.2/M6.3 goldens with non-default config |
 | config | theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`) | `state.blood` (`ThemeConfig`), `keys.blood` | catch-up: parsed/stored/clamped, toggle commands flip them (`keys_test`); font/AA/rounding/palette are documented terminal no-ops (TUI uses `ui.tokens.Theme.Dark`); virtual-whitespace rendering hook is exposed on `State.theme` |
 | notepad-mode | `mode = "notepad-like"`, selection ranges, keys | `state.blood` (`EditMode`), `editor.blood`, `keys.blood` | M6.2 golden + M6.1 |
@@ -567,10 +567,25 @@ implemented the rest:
   `open_file_in_quotes`, `open_matching_file_cpp`, `allow_mouse`,
   `default_startup`, `default_file_externally_modified`, `default_try_exit`,
   `default_view_input_handler` (`jumps_test`).
-- **Only remaining no-ops**: `write_text_input`, `write_text_and_auto_indent`
-  are explicit no-ops because the reference rev `2a3bf89` gives them the default
-  `CommandSpec` (no action); the interactive 4coder text-input dispatch is not
-  modelled.
+- **Text input** (`keys.blood`, `app.blood`, `prompt.blood`): unbound printable
+  keys reach the buffer and the prompt/lister inputs through `on_key_matched`
+  (`typed_scalar` → `type_text` / `TextInputState.handle_key`), and
+  `insert_text` advances the cursor past the inserted bytes.
+  `write_text_input`/`write_text_and_auto_indent` keep explicit `apply` arms
+  that do nothing because the reference rev `2a3bf89` gives them the default
+  `CommandSpec`; the interactive dispatch is in `on_key_matched`.
+  `load_state` layers `bindings.5ed` over `config.5ed` with `Config.appended`,
+  so the shipped chords resolve; prompt and lister keys (`Enter`, `Tab`,
+  arrows, `Escape`, `Backspace`) are handled in code per `docs/bindings.md`
+  (`input_test`).
+- **File work queued by `apply`**: `apply` has no capabilities, so `save`,
+  `save_all_dirty_buffers`, `Save as`, `Rename file`, `Delete file` and
+  `Make directory` push pane ids/paths onto `State.file_*`; the run loop calls
+  `flush_file_ops` (which has `std.sys.Fs`) every frame and runs
+  `Document.save`/`save_new`/`rename`/`delete`/`Fs.create_dir`.
+- **Git panel reads**: `open_git_panel` and the panel's `Ctrl+R`/`R` queue
+  `Msg.GitRefresh` on `State.pending`; `run_queued` submits the `Git` job, so
+  the panel fills in instead of sitting at "reading the repository...".
 - **Clipboard**: the history/paste commands use `State.clipboard`; there is no
   system clipboard service, so the OS clipboard is not written (parity gap
   noted in §13).
