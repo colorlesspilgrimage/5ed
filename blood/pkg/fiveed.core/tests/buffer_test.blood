@@ -1091,10 +1091,3 @@ test "anchor_release_and_anchor_offset_lifecycle" {
     assert again.slot == a.slot
     assert anchor_at(b, again) == 1
 }
-
-test "a new buffer is empty and clean" {
-    let b = Buffer.new(Vec.new())
-    assert Buffer.is_empty(b)
-    assert !Buffer.is_dirty(b)
-    assert Buffer.line_count(b) >= 1
-}

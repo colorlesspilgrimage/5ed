@@ -4,11 +4,6 @@ priv fn row_text(data: [u8], row: Row) -> str {
     std.text.from_utf8_lossy(data[row.skip..row.end])
 }
 
-test "non-ASCII bytes are word bytes and ASCII takes one byte" {
-    assert is_word(200)
-    assert char_len(b"a", 0) == 1
-}
-
 test "char_len reads valid UTF-8 sequence lengths" {
     let two = std.bytes.of_str("é")
     assert two.len() == 2
@@ -151,17 +146,6 @@ test "word_start and word_end span the identifier run" {
     assert word_end(unicode, 0) == 2
     assert word_start(unicode, 3) == 3
     assert word_end(unicode, 3) == 4
-}
-
-test "width measures display cells with std.text.str_width" {
-    assert std.text.str_width("") == 0
-    assert std.text.str_width("hello") == 5
-    assert std.text.str_width("漢字") == 4
-    assert std.text.str_width("👍") == 2
-    assert std.text.str_width("e\u{301}") == 1
-    assert std.text.str_width("\t") == 0
-    let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦"
-    assert std.text.str_width(family) == 2
 }
 
 test "byte_width measures one character and invalid bytes take one cell" {

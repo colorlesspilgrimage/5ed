@@ -8,15 +8,6 @@ priv fn buffer_of(data: [u8]) -> fiveed.core.buffer.Buffer {
     fiveed.core.buffer.Buffer.new(data.to_vec())
 }
 
-priv fn returns_ready() -> bool {
-    let b = buffer_of(b"a\rb")
-    let views: [fiveed.core.buffer.View; 0] = []
-    let old: [u64; 1] = [1u64]
-    let new: [u64; 0] = []
-    b.set_returns(old, new, mut views)
-    same_bytes(fiveed.core.buffer.Buffer.bytes(b), b"ab")
-}
-
 test "newline bytes follow the ending" {
     assert Endings.newline(Endings.Crlf) == "\r\n"
     assert Endings.newline(Endings.Lf) == "\n"
@@ -87,10 +78,6 @@ test "normalize is a no-op for binary and already-normalized buffers" {
 }
 
 test "normalize rewrites CRLF to LF and remaps views in one undo step" {
-    if !returns_ready() {
-        std.test.skip("fiveed.core.buffer.set_returns is still the M0.0 stub")
-        return
-    }
     let b = buffer_of(b"a\r\nb\r\nc")
     let views: [fiveed.core.buffer.View; 1] = [
         fiveed.core.buffer.View { cursor: 3, mark: Option.Some(5) },
@@ -104,10 +91,6 @@ test "normalize rewrites CRLF to LF and remaps views in one undo step" {
 }
 
 test "normalize rewrites LF to CRLF" {
-    if !returns_ready() {
-        std.test.skip("fiveed.core.buffer.set_returns is still the M0.0 stub")
-        return
-    }
     let b = buffer_of(b"a\nb\n")
     let views: [fiveed.core.buffer.View; 1] = [
         fiveed.core.buffer.View { cursor: 2, mark: Option.None },
@@ -118,10 +101,6 @@ test "normalize rewrites LF to CRLF" {
 }
 
 test "normalize handles mixed endings" {
-    if !returns_ready() {
-        std.test.skip("fiveed.core.buffer.set_returns is still the M0.0 stub")
-        return
-    }
     let b = buffer_of(b"mixed\r\nlf\nlone\rcr\r\n")
     let views: [fiveed.core.buffer.View; 0] = []
     normalize_endings(mut b, Endings.Lf, mut views)

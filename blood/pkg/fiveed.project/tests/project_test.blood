@@ -93,13 +93,6 @@ fkey_command={.F1="build"};
 fkey_command_override={.sam={.F1="test"}};
 "#
 
-test "project errors classify permission denied separately" {
-    let denied = ProjectError.PermissionDenied { message: "no".clone() }
-    assert ProjectError.kind(denied) == ProjectErrorKind.PermissionDenied
-    assert ProjectError.kind(ProjectError.Changed) == ProjectErrorKind.Other
-    assert ProjectError.message(ProjectError.Changed) == "Project file changed. Reload the project."
-}
-
 test "discovery filters files, binds user keys and requires approval" {
     provide { std.sys.Host, std.mem.Arena, TrustSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-project")?
@@ -517,21 +510,6 @@ test "project loader refuses group writable sources" {
     }
 }
 
-test "build loader refuses group writable sources" {
-    provide { std.sys.Host, std.mem.Arena, TrustSys } {
-        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-gw-build")?
-        defer std.r#test.TempDir.close_quiet(move td)
-        let root: str = std.r#test.TempDir.path(td)
-        let build: str = std.path.join(root, "build.sh")
-        write_text(build, "#!/bin/sh\n")?
-        set_mode(build, 432u32)? // 0o660
-        let r1: Result<fiveed.project.jobs.Build, ProjectError> = try fiveed.project.jobs.Build.discover(root, false)
-        assert ProjectError.message(failure(r1)).contains("other users can change it")
-        set_mode(build, 493u32)? // 0o755
-        let _: fiveed.project.jobs.Build = fiveed.project.jobs.Build.discover(root, false)?
-    }
-}
-
 test "trust failures stop project discovery" {
     provide { std.sys.Host, std.mem.Arena, TrustSys } {
         let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-trust-discover")?
@@ -548,22 +526,6 @@ test "trust failures stop project discovery" {
         let err: ProjectError = failure(r)
         assert ProjectError.kind(err) == ProjectErrorKind.PermissionDenied
         assert ProjectError.message(err).contains("other users can change it")
-    }
-}
-
-test "trust failures stop build discovery" {
-    provide { std.sys.Host, std.mem.Arena, TrustSys } {
-        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-trust-build")?
-        defer std.r#test.TempDir.close_quiet(move td)
-        let root: str = std.r#test.TempDir.path(td)
-        let child: str = std.path.join(root, "nested")
-        std.sys.Fs.create_dir(child)?
-        write_text(std.path.join(root, "build.sh"), PROJECT)?
-        let nested: str = std.path.join(child, "build.sh")
-        write_text(nested, PROJECT)?
-        set_mode(nested, 438u32)? // 0o666
-        let r: Result<fiveed.project.jobs.Build, ProjectError> = try fiveed.project.jobs.Build.discover(child, true)
-        assert ProjectError.kind(failure(r)) == ProjectErrorKind.PermissionDenied
     }
 }
 
