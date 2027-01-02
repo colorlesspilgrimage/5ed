@@ -306,7 +306,9 @@ test "git panel: the preview shows the diff of the selected file" {
         let task = fiveed.git.repo.Snapshot.preview(snap, item)
         let preview = wait_task(move task)?
         state.git.set_box(fiveed.app.git_panel.GitBox.Files)
-        state.git.set_preview(preview)
+        state.git.preview_lines = fiveed.app.git_panel.preview_text(preview.clone(), false)
+        state.git.preview = Option.Some(preview.clone())
+        state.git.scroll = 0u64
         let joined_lines = joined_lines_of(state.git.preview_lines.clone())
         assert std.text.contains(joined_lines, "diff --git a/a.txt b/a.txt")
         assert std.text.contains(joined_lines, "+three")
@@ -1692,7 +1694,9 @@ priv fn load_file_preview(
         .Some(item) => {
             let task = fiveed.git.repo.Snapshot.preview(snap, item)
             let preview = wait_task(move task)?
-            state.git.set_preview(preview)
+            state.git.preview_lines = fiveed.app.git_panel.preview_text(preview.clone(), false)
+            state.git.preview = Option.Some(preview.clone())
+            state.git.scroll = 0u64
         }
         .None => (),
     }
