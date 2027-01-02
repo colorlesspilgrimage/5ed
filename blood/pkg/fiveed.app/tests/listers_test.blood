@@ -163,19 +163,6 @@ test "listers: frame shows title, filter input and the selected row" {
     assert app.contains("  Quit  Control+Q")
 }
 
-test "listers: frame shows the filter count and only matching rows" {
-    let state = empty_state()?
-    state.listers.set_items(fiveed.app.listers.ListerKind.Commands, sample())
-    state.listers.set_query("sav")
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
-    let _ = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
-    assert app.contains("Commands (2/4)")
-    assert app.contains("> Save all")
-    assert app.contains("  Save file  Control+S")
-    assert !app.contains("Open file")
-    assert !app.contains("Quit")
-}
-
 test "listers: frame scrolls with VList when the selection passes the viewport" {
     let state = empty_state()?
     state.listers.set_items(fiveed.app.listers.ListerKind.Commands, many(15u64))

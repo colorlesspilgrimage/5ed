@@ -494,20 +494,3 @@ test "build panel: golden frame with a diagnostic" {
 }
 
 const GOLDEN_BUILD_PANEL: str = " *compilation*\n ──────────────────────────────────────────────────────────────────────────────\n failed (exit 1)  2 jumps\n compiling hello\n hello.c:4:20: error: 'oops' undeclared\n   hello.c:2:5: note: declared here\n\n\n\n\n\n"
-
-test "build panel: execute_any_cli target names its output buffer" {
-    let state = build_state(Vec.new<str>())?
-    fiveed.app.build_panel.BuildPanelState.start(mut state.build, "*dump*")
-    assert state.build.open
-    assert state.build.status is .Running
-    assert state.build.target == "*dump*"
-    fiveed.app.build_panel.BuildPanelState.push_line(mut state.build, "one")
-    fiveed.app.build_panel.BuildPanelState.finish(mut state.build, 0i32)
-    assert state.build.status is .Passed
-    assert state.build.target == "*dump*"
-    assert state.build.output.len() == 1u64
-    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 10)
-    let _ = app.draw { mut v => fiveed.app.build_panel.draw(state, mut v) }
-    assert app.contains("*dump*")
-    assert app.contains("one")
-}

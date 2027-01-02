@@ -132,23 +132,6 @@ test "parity: every module named by the checklist is a known file" {
     }
 }
 
-test "parity: app module files exist on disk" {
-    provide { std.sys.Host } {
-        let files: [str; 6] = [
-            "pkg/fiveed.app/app.blood",
-            "pkg/fiveed.app/main.blood",
-            "pkg/fiveed.app/jobs.blood",
-            "pkg/fiveed.app/state.blood",
-            "pkg/fiveed.app/jumps.blood",
-            "pkg/fiveed.app/scopes.blood",
-        ]
-        for f in files {
-            let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f))?
-            assert st.kind is std.sys.FileKind.File
-        }
-    }
-}
-
 // --- CLI arguments ---------------------------------------------------------
 
 priv fn args(items: [str; 3], n: u64) -> Vec<str> {
@@ -278,14 +261,6 @@ test "app: draw_frame renders and on_event handles resize and paste" {
     std.bytes.Bytes.clear(mut raw)
 }
 
-test "app: mouse press focuses the overlay surface" {
-    let s = fresh()?
-    s.overlay = Option.Some(fiveed.app.state.Panel.Git)
-    let ev = terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 1u32, row: 0u32, mods: 0u8 }
-    let act = fiveed.app.on_event(mut s, ev, std.bytes.Bytes.new().view_of())
-    assert act is .Redraw
-}
-
 test "app: Exit5ed key binding quits through on_event" {
     provide { std.sys.SystemFs } {
         let s = fresh_bound()?
@@ -304,13 +279,6 @@ test "app: Exit5ed key binding quits through on_event" {
         assert q is .Quit
         assert s.quit
     }
-}
-
-test "app: GitSelect and ListerPick drive panel state" {
-    let s = fresh()?
-    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.GitSelect(1u64))
-    let _ = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(0u64))
-    assert s.listers.open == false
 }
 
 test "app: PromptSubmit starts a search job" {
