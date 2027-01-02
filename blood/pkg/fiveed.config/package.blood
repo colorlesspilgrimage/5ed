@@ -2,4 +2,7 @@ Package {
     name: "fiveed.config"
     version: "0.1.0"
     caps: [.Env, .Fs]
+    deps: [
+        Dep { name: "fiveed.core", caps: [] }
+    ]
 }

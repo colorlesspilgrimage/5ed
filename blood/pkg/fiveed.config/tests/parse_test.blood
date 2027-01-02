@@ -31,7 +31,7 @@ priv fn push_debug(mut out: str, s: str) {
             out.push_byte(b)
             i += 1u64
         } else {
-            let n = utf8_len(b)
+            let n = fiveed.core.text.utf8_len(s, i)
             let chunk: view str = s[i..i + n]
             out.push(chunk)
             i += n

@@ -29,74 +29,11 @@ priv fn is_ascii_digit(b: u8) -> bool {
     b >= 48u8 && b <= 57u8
 }
 
-priv fn utf8_len(b: u8) -> u64 {
-    if b < 128u8 {
-        1u64
-    } else if b < 224u8 {
-        2u64
-    } else if b < 240u8 {
-        3u64
-    } else {
-        4u64
-    }
-}
-
-/// Decoded code point at `pos` and its byte length, for non-ASCII bytes.
-priv fn char_at(s: str, pos: u64) -> (u32, u64) {
-    let b = s.byte(pos)
-    let len = utf8_len(b)
-    if len == 2u64 {
-        let c: u32 = ((b & 31u8).to_u32() << 6u32) | (s.byte(pos + 1u64) & 63u8).to_u32()
-        (c, len)
-    } else if len == 3u64 {
-        let c: u32 = ((b & 15u8).to_u32() << 12u32)
-            | ((s.byte(pos + 1u64) & 63u8).to_u32() << 6u32)
-            | (s.byte(pos + 2u64) & 63u8).to_u32()
-        (c, len)
-    } else {
-        let c: u32 = ((b & 7u8).to_u32() << 18u32)
-            | ((s.byte(pos + 1u64) & 63u8).to_u32() << 12u32)
-            | ((s.byte(pos + 2u64) & 63u8).to_u32() << 6u32)
-            | (s.byte(pos + 3u64) & 63u8).to_u32()
-        (c, len)
-    }
-}
-
-/// Byte length of the Unicode whitespace character at `pos`, or 0. Matches
-/// Rust `str::trim_start` (the Unicode White_Space set).
-priv fn space_len(s: str, pos: u64) -> u64 {
-    if pos >= s.len() {
-        return 0u64
-    }
-    let b = s.byte(pos)
-    if b < 128u8 {
-        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8 {
-            return 1u64
-        }
-        return 0u64
-    }
-    let (c, len) = char_at(s, pos)
-    let is_ws = c == 0x85u32
-        || c == 0xA0u32
-        || c == 0x1680u32
-        || (c >= 0x2000u32 && c <= 0x200Au32)
-        || c == 0x2028u32
-        || c == 0x2029u32
-        || c == 0x202Fu32
-        || c == 0x205Fu32
-        || c == 0x3000u32
-    if is_ws {
-        len
-    } else {
-        0u64
-    }
-}
-
 /// Byte offset of the first non-whitespace byte (`str::trim_start`).
 priv fn trim_start_pos(s: str) -> u64 {
     let pos: u64 = 0u64
     while pos < s.len() {
-        let n = space_len(s, pos)
+        let n = fiveed.core.text.space_len(s, pos)
         if n == 0u64 {
             break
         }
@@ -111,11 +48,11 @@ priv fn trim_both(s: str) -> str {
     let end: u64 = start
     let pos: u64 = start
     while pos < s.len() {
-        let n = space_len(s, pos)
+        let n = fiveed.core.text.space_len(s, pos)
         if n != 0u64 {
             pos += n
         } else {
-            let next = pos + utf8_len(s.byte(pos))
+            let next = pos + fiveed.core.text.utf8_len(s, pos)
             end = next
             pos = next
         }

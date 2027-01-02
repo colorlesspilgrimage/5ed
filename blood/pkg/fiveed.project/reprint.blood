@@ -11,18 +11,6 @@ namespace fiveed.project.reprint
 const VERSION: u32 = 2u32
 const OS: str = "linux"
 
-priv fn utf8_len(b: u8) -> u64 {
-    if b < 128u8 {
-        1u64
-    } else if b < 224u8 {
-        2u64
-    } else if b < 240u8 {
-        3u64
-    } else {
-        4u64
-    }
-}
-
 /// Escape the characters the reference parser understands. Anything else,
 /// including a carriage return, is written as is.
 priv fn escape(text: str) -> str {
@@ -46,7 +34,7 @@ priv fn escape(text: str) -> str {
             out.push("\\0")
             i += 1u64
         } else {
-            let n = utf8_len(c)
+            let n = fiveed.core.text.utf8_len(text, i)
             let chunk: view str = text[i..i + n]
             out.push(chunk)
             i += n

@@ -314,80 +314,6 @@ priv fn Parser.error(p: Parser, message: str) -> ConfigError {
     ConfigError { line: p.line(), message: message.clone() }
 }
 
-/// True for the ASCII whitespace bytes of the Unicode White_Space set.
-priv fn is_space(b: u8) -> bool {
-    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
-}
-
-/// Decoded code point at `p.pos` and its byte length, for non-ASCII bytes.
-priv fn char_at(p: Parser) -> (u32, u64) {
-    let b = p.src.byte(p.pos)
-    let len = utf8_len(b)
-    if len == 2u64 {
-        let c: u32 = ((b & 31u8).to_u32() << 6u32) | (p.src.byte(p.pos + 1u64) & 63u8).to_u32()
-        (c, len)
-    } else if len == 3u64 {
-        let c: u32 = ((b & 15u8).to_u32() << 12u32)
-            | ((p.src.byte(p.pos + 1u64) & 63u8).to_u32() << 6u32)
-            | (p.src.byte(p.pos + 2u64) & 63u8).to_u32()
-        (c, len)
-    } else {
-        let c: u32 = ((b & 7u8).to_u32() << 18u32)
-            | ((p.src.byte(p.pos + 1u64) & 63u8).to_u32() << 12u32)
-            | ((p.src.byte(p.pos + 2u64) & 63u8).to_u32() << 6u32)
-            | (p.src.byte(p.pos + 3u64) & 63u8).to_u32()
-        (c, len)
-    }
-}
-
-/// Byte length of the Unicode whitespace character at the cursor, or 0.
-/// Matches Rust `str::trim_start` (the Unicode White_Space set).
-priv fn Parser.space_len(p: Parser) -> u64 {
-    if p.pos >= p.src.len() {
-        return 0u64
-    }
-    let b = p.src.byte(p.pos)
-    if b < 128u8 {
-        if is_space(b) {
-            return 1u64
-        }
-        return 0u64
-    }
-    let (c, len) = char_at(p)
-    let is_ws = c == 0x85u32
-        || c == 0xA0u32
-        || c == 0x1680u32
-        || (c >= 0x2000u32 && c <= 0x200Au32)
-        || c == 0x2028u32
-        || c == 0x2029u32
-        || c == 0x202Fu32
-        || c == 0x205Fu32
-        || c == 0x3000u32
-    if is_ws {
-        len
-    } else {
-        0u64
-    }
-}
-
-/// True for an identifier byte: ASCII alphanumeric or `_`.
-priv fn is_word_byte(b: u8) -> bool {
-    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
-}
-
-/// Length in bytes of the UTF-8 sequence that starts with `b`.
-priv fn utf8_len(b: u8) -> u64 {
-    if b < 128u8 {
-        1u64
-    } else if b < 224u8 {
-        2u64
-    } else if b < 240u8 {
-        3u64
-    } else {
-        4u64
-    }
-}
-
 /// Value of one hexadecimal digit byte.
 priv fn hex_digit(b: u8) -> Option<u32> {
     if b >= 48u8 && b <= 57u8 {
@@ -447,10 +373,10 @@ priv fn parse_number(word: str) -> Option<u32> {
 /// Skip whitespace and `//` line comments.
 priv fn Parser.skip(mut p: Parser) {
     while true {
-        let step = p.space_len()
+        let step = fiveed.core.text.space_len(p.src, p.pos)
         while step != 0u64 {
             p.pos += step
-            step = p.space_len()
+            step = fiveed.core.text.space_len(p.src, p.pos)
         }
         if p.pos + 1u64 < p.src.len() && p.src.byte(p.pos) == 47u8 && p.src.byte(p.pos + 1u64) == 47u8 {
             while p.pos < p.src.len() {
@@ -491,7 +417,7 @@ priv fn Parser.word(mut p: Parser) -> str fails { ConfigError } {
     let remaining = p.src.len() - p.pos
     while n < remaining {
         let c = p.src.byte(p.pos + n)
-        if is_word_byte(c) {
+        if fiveed.core.text.is_word_byte(c) {
             n += 1u64
             if n > MAX_WORD_BYTES {
                 fail p.error("identifier is too long")
@@ -605,7 +531,7 @@ priv fn Parser.value(mut p: Parser, depth: u32) -> Value fails { ConfigError } {
                     fail p.error("unknown escape")
                 }
             } else {
-                let n = utf8_len(c)
+                let n = fiveed.core.text.utf8_len(p.src, p.pos)
                 let chunk: view str = p.src[p.pos..p.pos + n]
                 s.push(chunk)
                 p.pos += n
