@@ -303,12 +303,11 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4], sink: 
         return false
     }
     if gl.ctx is .None {
-        match fiveed.gl.Context.open(4u32 * cell_w, 4u32 * cell_h) {
-            .Some(c) => gl.ctx = Option.Some(c),
-            .None => {
-                gl.no_gl = true
-                return false
-            },
+        if fiveed.gl.Context.open(4u32 * cell_w, 4u32 * cell_h) is .Some(c) {
+            gl.ctx = Option.Some(c)
+        } else {
+            gl.no_gl = true
+            return false
         }
     }
     let .Some(c) = gl.ctx else { return false }
