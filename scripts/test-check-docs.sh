@@ -26,7 +26,7 @@ new_tree() {
     cp -r "$ROOT/docs" "$ROOT/ship_files" "$ROOT/scripts" "$WORK/tree/"
     mkdir -p "$WORK/tree/blood/pkg/fiveed.config/data"
     cp "$ROOT/blood/pkg/fiveed.config/data/commands.tsv" "$WORK/tree/blood/pkg/fiveed.config/data/"
-    cp "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/MOBILE.md" "$ROOT/LICENSE" "$WORK/tree/"
+    cp "$ROOT/README.md" "$ROOT/FEATURES.md" "$ROOT/LICENSE" "$WORK/tree/"
 }
 
 expect_fail() {
