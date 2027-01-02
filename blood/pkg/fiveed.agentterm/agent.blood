@@ -167,6 +167,5 @@ pub fn Agent.spawn(a: Agent, base: str, rows: u16, cols: u16) -> Terminal needs 
         carry: std.bytes.Bytes.new(),
         queued: 0u64,
         pending_size: Option.None,
-        sel: Selection.new(),
     }
 }

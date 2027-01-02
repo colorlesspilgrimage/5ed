@@ -42,8 +42,6 @@ pub struct Terminal {
     priv queued: u64,
     /// Latest size requested through `request_size`, applied once stable.
     priv pending_size: Option<pty.WinSize>,
-    /// Selection state; the surface lives in `select.blood`.
-    priv sel: Selection,
 }
 
 /// Clamp a requested row count to the pane's supported range.
@@ -85,7 +83,7 @@ pub fn Terminal.scroll(mut t: Terminal, lines: i64) {
 }
 
 /// Resize the pane now: clamp to at least `MIN_ROWS` x `MIN_COLS`, resize the pty and
-/// the emulator, and clear the selection when the column count changes.
+/// the emulator.
 pub fn Terminal.resize(mut t: Terminal, rows: u16, cols: u16) needs { pty.PtySys } fails { std.sys.IoError } {
     let r: u16 = clamp_rows(rows)
     let c: u16 = clamp_cols(cols)
@@ -93,9 +91,6 @@ pub fn Terminal.resize(mut t: Terminal, rows: u16, cols: u16) needs { pty.PtySys
     let old: vt.GridSize = vt.Terminal.size(t.emu)
     if old.rows != r.to_u64() || old.cols != c.to_u64() {
         pty.Pty.resize(t.pty, pty.WinSize.new(r, c))?
-        if old.cols != c.to_u64() {
-            Terminal.select_clear(mut t)
-        }
         vt.Terminal.resize(mut t.emu, r.to_u64(), c.to_u64())
     }
 }
@@ -197,8 +192,8 @@ priv fn queue_reply(mut t: Terminal, bytes: [u8]) {
     let _ = queue_chunks(mut t, bytes)
 }
 
-/// Send one already-encoded input chunk to the child, resetting scrollback and
-/// selection like a user keystroke does.
+/// Send one already-encoded input chunk to the child, resetting scrollback like a
+/// user keystroke does.
 priv fn send_input(mut t: Terminal, bytes: [u8]) needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
     if t.status is .Some(_) {
         fail std.sys.io(std.sys.IoKind.BrokenPipe, "Terminal has exited")
@@ -207,7 +202,6 @@ priv fn send_input(mut t: Terminal, bytes: [u8]) needs { pty.PtySys, std.os.Libc
         fail std.sys.io(std.sys.IoKind.WouldBlock, "Terminal input queue full")
     }
     vt.Terminal.scroll(mut t.emu, vt.ScrollTarget.Bottom)
-    Terminal.select_clear(mut t)
     if !queue_chunks(mut t, bytes) {
         fail std.sys.io(std.sys.IoKind.WouldBlock, "Terminal input queue full")
     }

@@ -152,6 +152,11 @@ pub fn Build.spawn(
         reset_sigpipe: true,
         detached: false,
     }
+    // The trust check above ran before the directory probe and argv build; run
+    // it again immediately before exec so a swap in between is refused.
+    if b.source is .Some(path) {
+        fiveed.project.project.trusted(path)?
+    }
     let spawned: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, opts)
     let child: std.sys.IoChild = match spawned {
         .Ok(c) => c,

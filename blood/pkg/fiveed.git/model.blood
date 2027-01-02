@@ -504,18 +504,17 @@ priv fn changes(status: [u8]) -> (str, Vec<Row>) fails { StatusError } {
         } else {
             pos = next
         }
-        let raw_label: str = match original.clone() {
-            .Some(old) => {
-                let raw: str = ""
-                std.text.push_scalar(mut raw, Stage.code(Status.index(st)).to_u32())
-                std.text.push_scalar(mut raw, Stage.code(Status.worktree(st)).to_u32())
-                std.text.push(mut raw, " ")
-                std.text.push(mut raw, old)
-                std.text.push(mut raw, " -> ")
-                std.text.push(mut raw, path)
-                raw
-            },
-            .None => std.text.from_utf8_lossy(line),
+        let raw_label: str = if original is .Some(old) {
+            let raw: str = ""
+            std.text.push_scalar(mut raw, Stage.code(Status.index(st)).to_u32())
+            std.text.push_scalar(mut raw, Stage.code(Status.worktree(st)).to_u32())
+            std.text.push(mut raw, " ")
+            std.text.push(mut raw, old)
+            std.text.push(mut raw, " -> ")
+            std.text.push(mut raw, path)
+            raw
+        } else {
+            std.text.from_utf8_lossy(line)
         }
         files.push(Row {
             label: display_label(raw_label),

@@ -95,40 +95,37 @@ priv fn pkg_superproject(repo: git.Repo) -> Option<Option<str>> needs { std.sys.
     let at: Option<u64> = Option.None
     let pos: u64 = 0u64
     while pos < gd.len() {
-        match std.text.find_sub_in(gd, pos, gd.len(), needle) {
-            .Some(hit) => {
-                at = Option.Some(hit)
-                pos = hit + 1u64
-            },
-            .None => pos = gd.len(),
+        if std.text.find_sub_in(gd, pos, gd.len(), needle) is .Some(hit) {
+            at = Option.Some(hit)
+            pos = hit + 1u64
+        } else {
+            pos = gd.len()
         }
     }
-    let hit: u64 = match at {
-        .Some(i) => i,
-        .None => return Option.Some(Option.None),
+    let .Some(hit) = at else {
+        return Option.Some(Option.None)
     }
     let parent_gd: str = gd[0u64..hit].clone()
-    let base: str = match std.bytes.rfind_byte(parent_gd, 47u8) {
-        .Some(i) => parent_gd[i + 1u64..parent_gd.len()].clone(),
-        .None => parent_gd.clone(),
+    let base: str = if std.bytes.rfind_byte(parent_gd, 47u8) is .Some(i) {
+        parent_gd[i + 1u64..parent_gd.len()].clone()
+    } else {
+        parent_gd.clone()
     }
     let super_raw: str = if base == ".git" {
-        match std.bytes.rfind_byte(parent_gd, 47u8) {
-            .Some(i) => parent_gd[0u64..i].clone(),
-            .None => return Option.None,
+        let .Some(i) = std.bytes.rfind_byte(parent_gd, 47u8) else {
+            return Option.None
         }
+        parent_gd[0u64..i].clone()
     } else {
         let cfg_opt: Option<fiveed.git.pkgread.Config> =
             fiveed.git.pkgread.read_config_at(std.path.join(parent_gd.clone(), "config"))
-        let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-            .Some(c) => c,
-            .None => return Option.None,
+        let .Some(cfg) = move cfg_opt else {
+            return Option.None
         }
         let wt_opt: Option<str> =
             fiveed.git.pkgread.config_get(cfg, "core", "", "worktree")
-        let wt: str = match wt_opt {
-            .Some(w) => w,
-            .None => return Option.None,
+        let .Some(wt) = move wt_opt else {
+            return Option.None
         }
         if wt.len() == 0u64 {
             return Option.None
@@ -144,9 +141,10 @@ priv fn pkg_superproject(repo: git.Repo) -> Option<Option<str>> needs { std.sys.
     } catch {
         _ => Option.None,
     }
-    match resolved_opt {
-        .Some(p) => Option.Some(Option.Some(p)),
-        .None => Option.None,
+    if resolved_opt is .Some(p) {
+        Option.Some(Option.Some(p))
+    } else {
+        Option.None
     }
 }
 
@@ -155,9 +153,8 @@ priv fn pkg_superproject(repo: git.Repo) -> Option<Option<str>> needs { std.sys.
 /// porcelain `rev-parse` call (bare repo, linked worktree, unusual layout).
 pub fn pkg_detect(root: str) -> Option<(Option<Op>, Option<str>)> needs { std.sys.Fs } {
     let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
-    let repo: git.Repo = match opened {
-        .Some(r) => r,
-        .None => return Option.None,
+    let .Some(repo) = move opened else {
+        return Option.None
     }
     if repo.bare {
         return Option.None
@@ -173,10 +170,10 @@ pub fn pkg_detect(root: str) -> Option<(Option<Op>, Option<str>)> needs { std.sy
         i = i + 1u64
     }
     let super_opt: Option<Option<str>> = pkg_superproject(repo)
-    match super_opt {
-        .Some(s) => Option.Some((found, s)),
-        .None => Option.None,
+    let .Some(s) = move super_opt else {
+        return Option.None
     }
+    Option.Some((found, s))
 }
 
 /// Find the operation in progress and the superproject working tree in one
@@ -185,10 +182,7 @@ pub fn pkg_detect(root: str) -> Option<(Option<Op>, Option<str>)> needs { std.sy
 pub fn detect_with_super(
     mut runner: fiveed.git.process.Runner,
     root: str,
-) -> (Option<Op>, Option<str>) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> (Option<Op>, Option<str>) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     if pkg_detect(root.clone()) is .Some(found) {
         return found
     }
@@ -227,10 +221,7 @@ pub fn detect_with_super(
 pub fn detect(
     mut runner: fiveed.git.process.Runner,
     root: str,
-) -> Option<Op> needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> Option<Op> needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let detected: (Option<Op>, Option<str>) = detect_with_super(mut runner, root)?
     detected.0
 }
@@ -240,10 +231,7 @@ pub fn read(
     mut runner: fiveed.git.process.Runner,
     root: str,
     mut state: fiveed.git.model.Snapshot,
-) -> () needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> () needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let detected: (Option<Op>, Option<str>) = detect_with_super(mut runner, root)?
     let in_progress: Option<Op> = detected.0
     let superproject: Option<str> = detected.1
@@ -270,10 +258,7 @@ pub fn OpAction.run(
     mut runner: fiveed.git.process.Runner,
     root: str,
     state: fiveed.git.model.Snapshot,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     match action {
         .Continue => run_flag(mut runner, root, "--continue")?,
         .Abort => run_flag(mut runner, root, "--abort")?,
@@ -288,23 +273,18 @@ priv fn run_flag(
     mut runner: fiveed.git.process.Runner,
     root: str,
     flag: str,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let found: Option<Op> = detect(mut runner, root)?
-    match found {
-        .None => fail fiveed.git.process.GitError.NoOperationInProgress,
-        .Some(op) => {
-            if flag == "--skip" && !op.skips() {
-                fail fiveed.git.process.GitError.CannotSkip { operation: op.name() }
-            }
-            let args: Vec<str> = Vec.new()
-            args.push(op.name())
-            args.push(flag.clone())
-            fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
-        }
+    let .Some(op) = move found else {
+        fail fiveed.git.process.GitError.NoOperationInProgress
     }
+    if flag == "--skip" && !op.skips() {
+        fail fiveed.git.process.GitError.CannotSkip { operation: op.name() }
+    }
+    let args: Vec<str> = Vec.new<str>()
+    args.push(op.name())
+    args.push(flag.clone())
+    fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
 }
 
 /// Port of `git_op_discard`. Paths always follow `--`, and the runner adds
@@ -314,10 +294,7 @@ priv fn discard(
     root: str,
     state: fiveed.git.model.Snapshot,
     c: fiveed.git.model.Change,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     if c.status is .Untracked {
         let args: Vec<str> = Vec.new()
         args.push("clean")
@@ -347,24 +324,21 @@ priv fn discard(
     let index: fiveed.git.model.Stage = c.status.index()
     let added_like: bool = match index {
         .Added | .Copied => true,
-        .Renamed => match c.original {
-            .Some(_) => true,
-            .None => false,
-        },
+        .Renamed => c.original.is_some(),
         _ => false,
     }
     if added_like {
-        let args: Vec<str> = Vec.new()
+        let args: Vec<str> = Vec.new<str>()
         args.push("rm")
         args.push("-f")
         args.push("-q")
         args.push("--")
         args.push(c.path.clone())
         let log: str = fiveed.git.process.run_write(mut runner, root, args.view_of(), Option.None)?
-        match c.original {
-            .Some(original) => return restore(mut runner, root, original.clone())?,
-            .None => return log,
+        let .Some(original) = c.original else {
+            return log
         }
+        return restore(mut runner, root, original.clone())?
     }
     restore(mut runner, root, c.path.clone())?
 }
@@ -374,10 +348,7 @@ priv fn restore(
     mut runner: fiveed.git.process.Runner,
     root: str,
     path: str,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = Vec.new()
     args.push("restore")
     args.push("--source=HEAD")
