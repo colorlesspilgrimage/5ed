@@ -521,7 +521,7 @@ signatures.
 | using | snippets (`Control+J`) | `listers.blood`, `state.blood`, `keys.blood` | catch-up: snippet lister, config `snippets` override, brace-aware expansion (`listers_test`, `keys_test`) |
 | buffers-and-jumps | special buffers `*scratch*` `*messages*` `*compilation*` `*search*` `*decls*` `*dump*` | `state.blood` (`note`), `build_panel.blood`, `listers.blood` | M6.0 golden shows `*scratch*`; M6.3/M6.5 |
 | buffers-and-jumps | jump forms, sub-jumps, jump list, sticky jumps | `fiveed.project.diagnostics`, `fiveed.core` anchors, `build_panel.blood` | M6.3 jump tests |
-| buffers-and-jumps | jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`) | `keys.blood` | M6.1 dispatch + M6.3 behaviour |
+| buffers-and-jumps | jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`) | `keys.blood` | M6.1 dispatch; **jump commands still no-ops** (see the audit below) |
 | code-index | symbol index, jump to definition | `fiveed.syntax.Index`, `jobs.blood` (Syntax), `listers.blood` | M6.5; index tests already in `fiveed.syntax` |
 | git | open/close, five boxes, preview, keys, filter, stage/unstage, commit/amend, discard, ignore, stash, branches/remotes/tags/worktrees, hunk/line staging, graph | `git_panel.blood` + `fiveed.git` | M6.3 fixture-repo frames and key tests |
 | git | history rewrites (rebase, reword, drop, squash, fixup, edit, move, cherry-pick, revert, reset, in-progress continue/abort/skip, reflog undo) | `git_panel.blood`, `jobs.blood`, `fiveed.git.history` | M6.5 `git_panel_test` fixture repos: reword/drop/squash/fixup/edit/move, merge refusal, conflict stop + `m` `a`, cherry-pick single + marked range, revert, reset soft/mixed/hard, `z` undo/redo, filter refusals, `IN PROGRESS` status box; `keys_test` dispatch |
@@ -530,11 +530,42 @@ signatures.
 | agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `agent_panel.blood`, `editor.blood`, `draw.blood`, `jobs.blood`, `app.blood` | reload check in M6.5; catch-up: `follow_test` (watcher filters/caps/open-once, replay timing/caps/line-by-line/strike/fade, agent dots/working/idle, pty selection click/double/triple/drag/copy, follow and selection goldens) and `wire_test` (Session wired into `run`: spawn, ticks, watcher poll, key/mouse/copy/paste routing, follow toggle, disk-reload replay) |
 | bindings | `bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*` | `fiveed.config.bindings` (done), `keys.blood`, `state.blood` | M6.1 `keys_test` |
 | keys | every default binding in `keys_global`/`keys_file`/`keys_code` resolves | `keys.blood` + `ship_files/bindings.5ed` | M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh |
-| commands | every command reachable from the command lister | `keys.blood`, `listers.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame |
+| commands | every command reachable from the command lister | `keys.blood`, `listers.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame; 49 bound commands still no-op (audit below) |
 | config | `mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files` | `state.blood`, `editor.blood`, `git_panel.blood` | M6.2/M6.3 goldens with non-default config |
 | config | theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`) | `state.blood` (`ThemeConfig`), `keys.blood` | catch-up: parsed/stored/clamped, toggle commands flip them (`keys_test`); font/AA/rounding/palette are documented terminal no-ops (TUI uses `ui.tokens.Theme.Dark`); virtual-whitespace rendering hook is exposed on `State.theme` |
 | notepad-mode | `mode = "notepad-like"`, selection ranges, keys | `state.blood` (`EditMode`), `editor.blood`, `keys.blood` | M6.2 golden + M6.1 |
 | getting-started | build, checks, where files live | `main.blood`, `app.blood` | `blood build fiveed.app.main`; `blood check`; `blood test` |
+
+### Remaining no-op `apply` arms (audit 2027-01-01, 49 of 120 bound commands)
+
+`keys.blood` keeps exhaustive arms for every command in `commands.tsv`; the
+following documented, **bound** commands still return `tui.Action.None`
+(groups match the comments in `apply`):
+
+- **Code-aware editing** (fiveed.syntax): `comment_line_toggle`, `comment_line`,
+  `uncomment_line`, `auto_indent_line_at_cursor`, `auto_indent_range`,
+  `auto_indent_whole_file`, `move_line_up`, `move_line_down`, `to_uppercase`,
+  `to_lowercase`, `clean_trailing_whitespace`, `clean_all_lines`,
+  `open_long_braces`, `open_long_braces_break`, `open_long_braces_semicolon`,
+  `if0_off`, `word_complete`, the boundary motions
+  (`move_*_alpha_numeric[_or_camel]_boundary`, `move_*_whitespace_boundary`,
+  `move_*_blank_line[_end]`, `backspace/delete_alpha_numeric_boundary`,
+  `snipe_*_whitespace_or_token_boundary`), and the 4coder text writers
+  (`write_block`, `write_note`, `write_todo`, `write_zero_struct`,
+  `write_text_and_auto_indent`, `write_text_input`, `write_hack`).
+- **Scopes**: `select_surrounding_scope[_maximal]`, `select_next_scope_*`,
+  `select_prev_scope_*`, `place_in_scope`, `delete_current_scope`,
+  `close_all_code`, `open_all_code[_recursive]`.
+- **Clipboard**: `copy`, `paste`, `paste_and_indent`, `paste_next*`,
+  `multi_paste*`, `clear_clipboard` (no system clipboard service; `State.clipboard`
+  exists for agent copy/paste).
+- **Jumps / code index**: `goto_first_jump`, `goto_next_jump`, `goto_prev_jump`,
+  `goto_next_jump_no_skips`, `goto_prev_jump_no_skips`, `goto_jump_at_cursor[_same_panel]`,
+  `if_read_only_goto_position[_same_panel]`, `jump_to_definition`,
+  `jump_to_definition_at_cursor`, `jump_to_last_point`.
+- **File / project**: `reload_from_disk`, `reopen`, `project_fkey_command`,
+  `project_go_to_root_directory`, `open_file_in_quotes`, `open_matching_file_cpp`,
+  `set_eol_mode_*`, `allow_mouse`, `default_*` handlers.
 
 ## 12. Decisions recorded for the parent
 
