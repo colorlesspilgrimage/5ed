@@ -1,0 +1,290 @@
+//! Wiring tests: the live agent `Session` inside the run loop (spawn through
+//! the lister, follow ticks, touched-file watcher, key/mouse/paste forwarding,
+//! follow toggle and follow-on-reload).
+namespace fiveed.app
+
+priv fn wire_put(path: str, bytes: [u8]) needs { std.sys.Fs } {
+    let ok: bool = try {
+        let fd = std.sys.Fs.open(path, .Truncate)?
+        errdefer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.close_quiet(move fd)
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    assert ok
+}
+
+priv fn wire_cfg_text(root: str, open_touched: bool, follow: bool) -> str {
+    let out = std.text.with_capacity(256u64)
+    out.push("agents = { .cat = { .command = \"cat\", .cwd = \"")
+    out.push(root)
+    out.push("\" } };\n")
+    if open_touched {
+        out.push("agent_open_touched_files = true;\n")
+    } else {
+        out.push("agent_open_touched_files = false;\n")
+    }
+    if follow {
+        out.push("agent_follow_edits = true;\n")
+    } else {
+        out.push("agent_follow_edits = false;\n")
+    }
+    out
+}
+
+/// Shipped bindings plus the agent/watch/follow config.
+priv fn wire_config(root: str, open_touched: bool, follow: bool) -> fiveed.config.parse.Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, fiveed.config.parse.ConfigError } {
+    let bindings = std.sys.Fs.read_text("../ship_files/bindings.5ed")?
+    let src = "${bindings}\n${wire_cfg_text(root, open_touched, follow)}"
+    fiveed.config.parse.Config.parse(src)?
+}
+
+/// State with one configured `cat` agent opened through the command path.
+priv fn wire_cat_state(root: str, open_touched: bool, follow: bool) -> fiveed.app.state.State needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, fiveed.config.parse.ConfigError } {
+    let config = wire_config(root, open_touched, follow)?
+    let st = fiveed.app.state.State.new(config)
+    let act = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentOpen1)
+    assert act is .Redraw
+    assert st.agents.panes.len() == 1u64
+    assert st.focus is .Agent
+    assert st.overlay is .Some(.Agent)
+    st
+}
+
+priv fn wire_press(code: u32, mods: u8) -> terminal.Event {
+    terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+}
+
+/// Poll until pane 0's captured lines contain `want` (pty tests).
+priv fn wire_wait_lines(mut sess: fiveed.app.session.Session, mut st: fiveed.app.state.State, want: str) needs { std.os.Libc, pty.PtySys } {
+    let deadline: u64 = std.perf.now_ns() + 3_000_000_000u64
+    let found: bool = false
+    while std.perf.now_ns() < deadline {
+        let _ = fiveed.app.session.Session.poll(mut sess, mut st, std.perf.now_ns() + 20_000_000u64)
+        let all = std.text.with_capacity(256u64)
+        for line in st.agents.panes[0u64].lines {
+            all.push(line)
+            all.push("\n")
+        }
+        if std.text.contains(all, want) {
+            found = true
+            break
+        }
+    }
+    assert found
+}
+
+@target(os: "linux")
+test "wire: lister pick opens a configured agent and Session spawns its pty" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let config = fiveed.config.parse.Config.parse(wire_cfg_text("/tmp".clone(), false, false))?
+        let st = fiveed.app.state.State.new(config)
+        // `State.new` loads `agents` from config.5ed.
+        assert st.agents.configured.len() == 1u64
+        assert st.agents.configured[0u64].name == "cat"
+        let act = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentOpen)
+        assert act is .Redraw
+        assert st.listers.kind is .Agents
+        assert st.listers.items.len() == 1u64
+        // The lister target is an index into `configured`, not into open panes.
+        let picked = fiveed.app.on_msg(mut st, fiveed.app.state.Msg.ListerPick(0u64))
+        assert picked is .Redraw
+        assert st.agents.panes.len() == 1u64
+        assert st.agents.open
+        assert st.focus is .Agent
+        assert st.overlay is .Some(.Agent)
+        fiveed.app.fit_agent_pane(mut st, 60u64, 14u64)
+        assert st.agents.panes[0u64].rows == 9u16
+        assert st.agents.panes[0u64].cols == 58u16
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_000_000_000u64)
+        assert st.agents.panes[0u64].status is .Running
+        assert fiveed.app.session.Session.wait_fd(sess, st, 0u64) is .Some(_)
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+@target(os: "linux")
+test "wire: agent keys, mouse and copy route through on_event and flush to Session" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let st = wire_cat_state("/tmp".clone(), false, false)?
+        fiveed.app.fit_agent_pane(mut st, 60u64, 14u64)
+        let sess = fiveed.app.session.Session.new("/tmp".clone())
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_000_000_000u64)
+        assert st.agents.panes[0u64].status is .Running
+        let empty = std.bytes.Bytes.new()
+        // A 5ed chord bound in keys_agent does not reach the program.
+        let leave = fiveed.app.on_event(mut st, wire_press(44u32, terminal.MOD_CTRL), empty.view_of())
+        assert leave is .Redraw
+        assert st.agent_input.len() == 0u64
+        assert st.focus is .Editor
+        assert st.overlay is .None
+        // Opening the running agent again focuses its pane without a new pane.
+        let _ = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentOpen1)
+        assert st.agents.panes.len() == 1u64
+        assert st.focus is .Agent
+        // An unbound key is queued, then forwarded by the next run step.
+        let kh = fiveed.app.on_event(mut st, wire_press(104u32, 0u8), empty.view_of())
+        assert kh is .Redraw
+        assert st.agent_input.len() == 1u64
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_010_000_000u64)
+        assert st.agent_input.len() == 0u64
+        let ki = fiveed.app.on_event(mut st, wire_press(105u32, 0u8), empty.view_of())
+        assert ki is .Redraw
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_020_000_000u64)
+        wire_wait_lines(mut sess, mut st, "hi")
+        // Mouse drag in the pane body (screen col 1, row 2 is pane 0,0).
+        let mp = terminal.Event.Mouse { kind: terminal.MOUSE_PRESS, button: 0u8, col: 1u32, row: 2u32, mods: 0u8 }
+        let _ = fiveed.app.on_event(mut st, mp, empty.view_of())
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_030_000_000u64)
+        let md = terminal.Event.Mouse { kind: terminal.MOUSE_DRAG, button: 0u8, col: 2u32, row: 2u32, mods: 0u8 }
+        let _ = fiveed.app.on_event(mut st, md, empty.view_of())
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_030_000_001u64)
+        let mr = terminal.Event.Mouse { kind: terminal.MOUSE_RELEASE, button: 0u8, col: 2u32, row: 2u32, mods: 0u8 }
+        let _ = fiveed.app.on_event(mut st, mr, empty.view_of())
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_030_000_002u64)
+        assert st.agents.panes[0u64].sel_rows.len() >= 1u64
+        // AgentCopyScreen uses Session.copy_selection and stores the text.
+        let copy = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentCopyScreen)
+        assert copy is .Redraw
+        assert st.agent_input.len() == 1u64
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_040_000_000u64)
+        assert st.clipboard == "hi"
+        assert std.text.contains(st.message, "Copied")
+        // AgentPaste queues the copied text back to the program.
+        let paste = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentPaste)
+        assert paste is .Redraw
+        assert st.agent_input.len() == 1u64
+        let _ = fiveed.app.run_step(mut sess, mut st, 1_050_000_000u64)
+        assert st.agent_input.len() == 0u64
+        // AgentClose removes the pane and returns to the editor.
+        let closed = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentClose)
+        assert closed is .Redraw
+        assert st.agents.panes.len() == 0u64
+        assert !st.agents.open
+        assert st.focus is .Editor
+        assert st.overlay is .None
+        fiveed.app.session.Session.close(move sess)
+    }
+}
+
+@target(os: "linux")
+test "wire: AgentFollowToggle flips global follow; editor input turns it off" {
+    provide { std.sys.Host } {
+        let st = wire_cat_state("/tmp".clone(), false, true)?
+        // ensure_config reads `agent_follow_edits = true`, then the toggle flips it.
+        let off = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentFollowToggle)
+        assert off is .Redraw
+        assert !st.agents.follow
+        assert !st.agents.panes[0u64].follow
+        let on = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentFollowToggle)
+        assert on is .Redraw
+        assert st.agents.follow
+        assert st.agents.panes[0u64].follow
+        // Leave the agent pane for the editor, then type: follow turns off.
+        let _ = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.ChangeActivePanel)
+        assert st.focus is .Editor
+        assert st.overlay is .None
+        let _ = fiveed.app.on_event(mut st, wire_press(120u32, 0u8), std.bytes.Bytes.new().view_of())
+        assert !st.agents.follow
+        assert !st.agents.panes[0u64].follow
+        assert std.text.contains(st.message, "Follow mode off")
+        assert st.agents.last_editor_id == st.panels[st.active].id
+        // Keys in the agent pane do not turn follow off.
+        let _ = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentFollowToggle)
+        assert st.agents.follow
+        let _ = fiveed.app.keys.apply(mut st, fiveed.config.commands.Command.AgentOpen1)
+        let _ = fiveed.app.on_event(mut st, wire_press(104u32, 0u8), std.bytes.Bytes.new().view_of())
+        assert st.agents.follow
+        assert st.agent_input.len() == 1u64
+    }
+}
+
+test "wire: disk reload starts follow replay from old and new bytes" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let path = std.path.join_in(std.path.host_flavor(), root, "a.txt")
+        wire_put(path, b"one\n")
+        let config = wire_config(root.clone(), false, true)?
+        let st = fiveed.app.state.State.new(config)
+        assert fiveed.app.open_file(mut st, path.clone())
+        let ix = st.active
+        let id = st.panels[ix].id
+        let _ = fiveed.app.agent_panel.tick(mut st, 1_000_000_000u64)
+        assert st.agents.follow
+        st.agents.clock_ns = 1_000_000_000u64
+        wire_put(path, b"two\n")
+        let read = fiveed.core.file.read_disk(path)?
+        let applied = fiveed.app.jobs.apply_disk_read(mut st, id, move read)
+        assert applied
+        match st.agents.replay {
+            .Some(r) => {
+                assert r.pane_id == id
+                assert std.text.contains(r.file, "a.txt")
+                assert r.old.len() == 4u64
+                assert r.new.len() == 4u64
+                assert r.old[0u64] == 111u8 && r.old[1u64] == 110u8 && r.old[2u64] == 101u8 && r.old[3u64] == 10u8
+                assert r.new[0u64] == 116u8 && r.new[1u64] == 119u8 && r.new[2u64] == 111u8 && r.new[3u64] == 10u8
+                assert r.started_ns == 1_000_000_000u64
+            }
+            .None => assert false,
+        }
+        match fiveed.app.agent_panel.next_deadline(st, 1_010_000_000u64) {
+            .Some(d) => assert d == 1_010_000_000u64 + fiveed.app.agent_panel.TICK_NS,
+            .None => assert false,
+        }
+        // With follow off, a reload applies without starting a replay.
+        let _ = fiveed.app.agent_panel.set_follow(mut st, false)
+        wire_put(path, b"three\n")
+        let read2 = fiveed.core.file.read_disk(path)?
+        let applied2 = fiveed.app.jobs.apply_disk_read(mut st, id, move read2)
+        assert applied2
+        assert st.agents.replay is .None
+    }
+}
+
+@target(os: "linux")
+test "wire: run_step spawns, opens the touched watch, ticks replay and poll_deadline picks the min" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, terminal.TermWakeSys, std.sys.Threads = std.sys.Threads.Live } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root: str = std.path.resolve(std.test.TempDir.path(dir))?
+        let st = wire_cat_state(root.clone(), true, false)?
+        fiveed.app.fit_agent_pane(mut st, 60u64, 14u64)
+        let sess = fiveed.app.session.Session.new(root.clone())
+        let t0: u64 = 1_000_000_000u64
+        let changed = fiveed.app.run_step(mut sess, mut st, t0)
+        assert st.agents.panes[0u64].status is .Running
+        assert fiveed.app.session.Session.wait_fd(sess, st, 0u64) is .Some(_)
+        let _ = changed
+        let touched = fiveed.app.session.Session.touched_deadline(sess)
+        assert touched != 0u64
+        // No replay: the watcher alone sets the deadline.
+        assert fiveed.app.agent_panel.next_deadline(st, t0) is .None
+        assert fiveed.app.poll_deadline(st, sess, t0) == touched
+        // Start a follow replay; poll_deadline is the earlier of the two.
+        let pane_id = st.panels[0u64].id
+        let ok = fiveed.app.agent_panel.start_replay(
+            mut st.agents,
+            pane_id,
+            "a.txt".clone(),
+            b"one\n",
+            b"two\n",
+            "cat".clone(),
+            2_000_000_000u64,
+        )
+        assert ok
+        let follow_dl: u64 = 2_000_000_000u64 + fiveed.app.agent_panel.TICK_NS
+        let want_min: u64 = if follow_dl < touched { follow_dl } else { touched }
+        assert fiveed.app.poll_deadline(st, sess, 2_000_000_000u64) == want_min
+        // run_step ticks the replay to completion.
+        let _ = fiveed.app.run_step(mut sess, mut st, 2_000_000_000u64 + 10_000_000_000u64)
+        assert st.agents.replay is .None
+        assert fiveed.app.agent_panel.next_deadline(st, 2_000_000_000u64 + 10_000_000_000u64) is .None
+        fiveed.app.session.Session.close(move sess)
+    }
+}

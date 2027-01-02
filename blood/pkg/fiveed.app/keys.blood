@@ -395,12 +395,63 @@ pub fn route(s: fiveed.app.state.State, key: str, mods: u8) -> Option<fiveed.con
     fiveed.config.bindings.Bindings.resolve(s.bindings, map_for(s), key, mods)
 }
 
+/// The config name of `cmd` (`commands.tsv`), or `""` when unknown. Used by
+/// keyboard macro recording, which stores command names as `*keyboard*` lines.
+pub fn name_of(cmd: fiveed.config.commands.Command) -> str {
+    for entry in fiveed.config.commands.COMMANDS {
+        if entry.id == cmd {
+            return entry.name.clone()
+        }
+    }
+    "".clone()
+}
+
+/// Look up a command by its config name (`docs/commands.md`).
+pub fn command_by_name(name: str) -> Option<fiveed.config.commands.Command> {
+    for entry in fiveed.config.commands.COMMANDS {
+        if entry.name == name {
+            return Option.Some(entry.id)
+        }
+    }
+    Option.None
+}
+
+priv fn is_macro_command(cmd: fiveed.config.commands.Command) -> bool {
+    cmd is .KeyboardMacroStartRecording
+        || cmd is .KeyboardMacroFinishRecording
+        || cmd is .KeyboardMacroReplay
+}
+
 // ---------------------------------------------------------------------------
 // State helpers (kept here so `apply` is a single command table)
 // ---------------------------------------------------------------------------
 
 priv fn active_ix(s: fiveed.app.state.State) -> u64 {
     fiveed.app.state.State.active_index(s)
+}
+
+/// Leave an overlay panel (agent, git, build) back to the editor; false when
+/// the focus is already an editor or a modal surface.
+priv fn leave_overlay(mut s: fiveed.app.state.State) -> bool {
+    match s.focus {
+        .Agent | .Git | .Build => {
+            s.focus = fiveed.app.state.Focus.Editor
+            s.overlay = Option.None
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether the agent panel is open on an existing pane.
+priv fn agent_active_valid(s: fiveed.app.state.State) -> bool {
+    if !s.agents.open {
+        return false
+    }
+    match s.agents.active {
+        .Some(ix) => ix < s.agents.panes.len(),
+        .None => false,
+    }
 }
 
 priv fn set_cursor(mut s: fiveed.app.state.State, at: u64) {
@@ -732,10 +783,29 @@ priv fn kill_active_buffer(mut s: fiveed.app.state.State) -> bool {
     }
 }
 
+/// Rewrite the pane's line endings to its `set_eol_mode_*` choice before the
+/// buffer is marked saved (`files.rs::prepare_save`).
+priv fn normalize_pane_eol(mut s: fiveed.app.state.State, i: u64) {
+    match fiveed.app.state.State.eol_mode(s, s.panels[i].id) {
+        .Some(mode) => {
+            let views = Vec.new<fiveed.core.buffer.View>()
+            views.push(s.panels[i].view)
+            fiveed.core.endings.normalize_endings(
+                mut s.panels[i].doc.buffer,
+                mode,
+                mut views.view_of_mut(),
+            )
+            s.panels[i].view = views[0]
+        }
+        .None => (),
+    }
+}
+
 priv fn save_active(mut s: fiveed.app.state.State) -> bool {
     let i = active_ix(s)
     match s.panels[i].doc.path() {
         .Some(_) => {
+            normalize_pane_eol(mut s, i)
             fiveed.core.buffer.Buffer.mark_saved(mut s.panels[i].doc.buffer)
             fiveed.app.state.State.note(mut s, "Saved")
             true
@@ -757,6 +827,7 @@ priv fn save_all_dirty(mut s: fiveed.app.state.State) -> u64 {
             .None => false,
         }
         if dirty && has_path {
+            normalize_pane_eol(mut s, i)
             fiveed.core.buffer.Buffer.mark_saved(mut s.panels[i].doc.buffer)
             saved += 1u64
         }
@@ -779,7 +850,7 @@ priv fn open_prompt(
     tui.Action.Redraw
 }
 
-priv fn open_lister(
+pub fn open_lister(
     mut s: fiveed.app.state.State,
     kind: fiveed.app.listers.ListerKind,
     move items: Vec<fiveed.app.listers.ListerItem>,
@@ -795,6 +866,162 @@ priv fn open_empty_lister(
 ) -> tui.Action {
     let items = Vec.new<fiveed.app.listers.ListerItem>()
     open_lister(mut s, kind, move items)
+}
+
+/// `project_command_*` / `project_fkey_command`: the command `key` names in
+/// the loaded project (`Project.binding`). Refuses without a project or a
+/// binding for that key.
+priv fn project_key_command(mut s: fiveed.app.state.State, key: str) -> tui.Action {
+    match s.project {
+        .None => {
+            fiveed.app.state.State.note(mut s, "Load a project first")
+            tui.Action.None
+        }
+        .Some(p) => match fiveed.project.project.Project.binding(p.clone(), key.clone()) {
+            .Some(name) => project_command(mut s, name),
+            .None => {
+                fiveed.app.state.State.note(mut s, "No command for this function key")
+                tui.Action.None
+            }
+        },
+    }
+}
+
+/// `project_command`: run `name`; an unapproved project asks first
+/// (`build.rs::project_command`, `Query::ProjectApproval`).
+pub fn project_command(mut s: fiveed.app.state.State, name: str) -> tui.Action {
+    match s.project {
+        .None => {
+            fiveed.app.state.State.note(mut s, "Load a project first")
+            tui.Action.None
+        }
+        .Some(p) => {
+            if !fiveed.project.project.Project.approved(p.clone()) {
+                s.project_confirm = Option.Some(name.clone())
+                fiveed.app.prompt.PromptState.ask(
+                    mut s.prompt,
+                    fiveed.app.prompt.PromptKind.Confirm,
+                    "Run project command ${name}?",
+                    "",
+                )
+                s.focus = fiveed.app.state.Focus.Prompt
+                tui.Action.Redraw
+            } else {
+                s.project_command = Option.Some(name.clone())
+                s.pending.push(fiveed.app.state.Msg.ProjectCommand)
+                tui.Action.Redraw
+            }
+        }
+    }
+}
+
+/// The function-key name of the key that ran `project_fkey_command`
+/// (`input.rs`: "0" -> F10, "1".."9" -> F1..F9, anything else as typed).
+priv fn fkey_for(key: str) -> str {
+    if key == "0" {
+        "F10".clone()
+    } else if key.len() == 1u64 && key.byte(0u64) >= 49u8 && key.byte(0u64) <= 57u8 {
+        "F${key}"
+    } else {
+        key.clone()
+    }
+}
+
+/// `project_command_lister`: the loaded project's command names in a lister.
+pub fn open_project_lister(mut s: fiveed.app.state.State) -> tui.Action {
+    let items = Vec.new<fiveed.app.listers.ListerItem>()
+    let names: Vec<str> = match s.project {
+        .Some(p) => fiveed.project.project.Project.names(p.clone()),
+        .None => Vec.new<str>(),
+    }
+    let n = names.len()
+    for i in 0..n {
+        items.push(fiveed.app.listers.ListerItem {
+            label: names[i].clone(),
+            detail: "project command".clone(),
+            target: i,
+        })
+    }
+    open_lister(mut s, fiveed.app.listers.ListerKind.ProjectCommands, move items)
+}
+
+/// A `ProjectCommands` lister row was picked: run that command.
+pub fn pick_project_command(mut s: fiveed.app.state.State, target: u64) -> bool {
+    let names: Vec<str> = match s.project {
+        .Some(p) => fiveed.project.project.Project.names(p.clone()),
+        .None => Vec.new<str>(),
+    }
+    if target >= names.len() {
+        return false
+    }
+    let name = names[target].clone()
+    let _ = project_command(mut s, name)
+    true
+}
+
+/// `default_startup`: the file list of the loaded project (empty without one);
+/// the editor's scratch pane is kept when there is no project file list.
+priv fn open_file_lister(mut s: fiveed.app.state.State) -> tui.Action {
+    let items = Vec.new<fiveed.app.listers.ListerItem>()
+    let files: Vec<str> = match s.project {
+        .Some(p) => p.files.clone(),
+        .None => Vec.new<str>(),
+    }
+    let n = files.len()
+    for i in 0..n {
+        let path = files[i].clone()
+        let label: str = match (try std.path.file_name(path.clone())) {
+            .Ok(v) => v,
+            .Err(_) => path.clone(),
+        }
+        items.push(fiveed.app.listers.ListerItem {
+            label,
+            detail: path,
+            target: i,
+        })
+    }
+    open_lister(mut s, fiveed.app.listers.ListerKind.Files, move items)
+}
+
+/// A `Files` lister row was picked: open that project file.
+pub fn pick_file(mut s: fiveed.app.state.State, target: u64) -> bool {
+    let files: Vec<str> = match s.project {
+        .Some(p) => p.files.clone(),
+        .None => Vec.new<str>(),
+    }
+    if target >= files.len() {
+        return false
+    }
+    let path = files[target].clone()
+    fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+        paths: fiveed.app.jumps.one(path),
+        pane: fiveed.app.jumps.OPEN_ACTIVE,
+        line: 0u64,
+        column: 0u64,
+        jump: false,
+        on_fail: "File not found".clone(),
+    })
+    true
+}
+
+/// Number of panes with unsaved changes (`default_try_exit`).
+priv fn dirty_count(s: fiveed.app.state.State) -> u64 {
+    let count = 0u64
+    let n = s.panels.len()
+    for i in 0..n {
+        if s.panels[i].dirty() {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+/// `Return` in a writable buffer: insert the document's line ending at the
+/// cursor (`editing.rs::editing_command` -> `newline()`).
+priv fn insert_newline(mut s: fiveed.app.state.State) -> bool {
+    let i = active_ix(s)
+    let nl = newline_bytes(s, i)
+    insert_text(mut s, nl)
 }
 
 priv fn open_command_lister(mut s: fiveed.app.state.State) -> tui.Action {
@@ -841,6 +1068,1027 @@ priv fn open_agent_lister(mut s: fiveed.app.state.State) -> tui.Action {
         }
     }
     open_lister(mut s, fiveed.app.listers.ListerKind.Agents, move items)
+}
+
+/// `snippet_lister`: open a lister of the shell's snippet table (`s.snippets`).
+priv fn open_snippet_lister(mut s: fiveed.app.state.State) -> tui.Action {
+    let items = Vec.new<fiveed.app.listers.ListerItem>()
+    let n = s.snippets.len()
+    for i in 0..n {
+        match s.snippets.get_view(i) {
+            .Some(snip) => items.push(fiveed.app.listers.ListerItem {
+                label: fiveed.app.state.safe_text(snip.name.clone()),
+                detail: fiveed.app.state.safe_text(std.text.replace(snip.text.clone(), "\n", " ")),
+                target: i,
+            }),
+            .None => (),
+        }
+    }
+    open_lister(mut s, fiveed.app.listers.ListerKind.Snippets, move items)
+}
+
+priv fn indent_unit(config: fiveed.config.parse.Config) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    if config.flag("indent_with_tabs", false) {
+        out.push(9u8)
+    } else {
+        let width = match config.number("indent_width") {
+            .Some(n) => if n < 1u32 { 1u32 } else if n > 64u32 { 64u32 } else { n },
+            .None => 4u32,
+        }
+        let k = 0u32
+        while k < width {
+            out.push(32u8)
+            k += 1u32
+        }
+    }
+    out
+}
+
+/// Expand snippet `index` at the active pane's cursor. The line's leading
+/// whitespace is re-emitted after every newline, plus one indent unit per
+/// open brace, and the view lands on the snippet's cursor and mark offsets
+/// (reference: `completion.rs::expand`). Pure: one `Buffer.edit`.
+pub fn expand_snippet(mut s: fiveed.app.state.State, index: u64) -> bool {
+    if index >= s.snippets.len() {
+        return false
+    }
+    let snip = match s.snippets.get_view(index) {
+        .Some(v) => v.clone(),
+        .None => return false,
+    }
+    let i = active_ix(s)
+    let pos = s.panels[i].view.cursor
+    let row = s.panels[i].doc.buffer.row(pos)
+    let line = s.panels[i].doc.buffer.line(row)
+    let lead = line.0
+    let scanning = true
+    while scanning && lead < pos && lead < line.1 {
+        match s.panels[i].doc.buffer.byte(lead) {
+            .Some(b) => {
+                if b == 32u8 || b == 9u8 {
+                    lead = lead + 1u64
+                } else {
+                    scanning = false
+                }
+            }
+            .None => scanning = false,
+        }
+    }
+    let base = Vec.new<u8>()
+    match s.panels[i].doc.buffer.view_of(line.0, lead) {
+        .Some(bytes) => base.push_bytes(bytes),
+        .None => (),
+    }
+    let unit = indent_unit(s.config)
+    let text = snip.text.clone()
+    let tlen = text.len()
+    let bytes = Vec.new<u8>()
+    let offsets = Vec.new<u64>()
+    let depth = 0u64
+    let k = 0u64
+    while k < tlen {
+        let c = text.byte(k)
+        if c == 125u8 && depth > 0u64 {
+            depth = depth - 1u64
+        }
+        if k > 0u64 && text.byte(k - 1u64) == 10u8 {
+            bytes.push_bytes(base.view_of())
+            let d = 0u64
+            while d < depth {
+                bytes.push_bytes(unit.view_of())
+                d = d + 1u64
+            }
+        }
+        offsets.push(bytes.len())
+        if c == 10u8 {
+            bytes.push_byte(10u8)
+        } else {
+            bytes.push_byte(c)
+        }
+        if c == 123u8 {
+            depth = depth + 1u64
+        }
+        k = k + 1u64
+    }
+    offsets.push(bytes.len())
+    let ci = if snip.cursor < tlen { snip.cursor } else { tlen }
+    let mi = if snip.mark < tlen { snip.mark } else { tlen }
+    let cursor_off = offsets[ci]
+    let mark_off = offsets[mi]
+    if !edit_active(mut s, pos, pos, move bytes) {
+        return false
+    }
+    s.panels[i].view.cursor = pos + cursor_off
+    s.panels[i].view.mark = Option.Some(pos + mark_off)
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Code-aware editing commands (reference: `crates/fiveed-ui/src/editing.rs`,
+// `code.rs`, `clipboard.rs` and `completion.rs` at rev `2a3bf89`).
+// ---------------------------------------------------------------------------
+
+priv fn edit_many(mut s: fiveed.app.state.State, move edits: Vec<fiveed.core.buffer.Edit>) -> bool {
+    if edits.len() == 0u64 {
+        return false
+    }
+    let i = active_ix(s)
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(s.panels[i].view)
+    let ok: bool = try {
+        s.panels[i].doc.buffer.edit(edits.view_of(), mut views.view_of_mut())?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if ok {
+        s.panels[i].view = views[0]
+    }
+    ok
+}
+
+priv fn indent_width_of(s: fiveed.app.state.State) -> u64 {
+    match s.config.number("indent_width") {
+        .Some(n) => {
+            let v = n.to_u64()
+            if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
+        }
+        .None => 4u64,
+    }
+}
+
+priv fn tab_width_of(s: fiveed.app.state.State) -> u64 {
+    match s.config.number("default_tab_width") {
+        .Some(n) => {
+            let v = n.to_u64()
+            if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
+        }
+        .None => 4u64,
+    }
+}
+
+priv fn indent_tabs_of(s: fiveed.app.state.State) -> bool {
+    s.config.flag("indent_with_tabs", false)
+}
+
+/// Newline bytes for the active pane: its EOL mode if set, else detected.
+priv fn newline_bytes(s: fiveed.app.state.State, i: u64) -> Vec<u8> {
+    let mode = match fiveed.app.state.State.eol_mode(s, s.panels[i].id) {
+        .Some(m) => m,
+        .None => fiveed.core.endings.detect_endings(s.panels[i].doc.buffer),
+    }
+    std.bytes.of_str(fiveed.core.endings.Endings.newline(mode))
+}
+
+/// Rows touched by the selection (or the cursor row): inclusive `first..last`.
+/// A selection ending exactly at the start of a row does not include that row.
+priv fn selected_rows(b: fiveed.core.buffer.Buffer, view: fiveed.core.buffer.View) -> (u64, u64) {
+    match fiveed.core.buffer.View.selection(view) {
+        .Some(range) => {
+            let first = b.row(range.0)
+            let last = b.row(range.1)
+            if range.1 > range.0 && last > first && range.1 == b.start(last) {
+                (first, last - 1u64)
+            } else {
+                (first, last)
+            }
+        }
+        .None => {
+            let r = b.row(view.cursor)
+            (r, r)
+        }
+    }
+}
+
+/// `comment_line`, `uncomment_line` and `comment_line_toggle` (action 0 add,
+/// 1 remove, 2 toggle: uncomment when every touched row is commented).
+priv fn comment_lines(mut s: fiveed.app.state.State, action: u64) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let (first, last) = selected_rows(b, s.panels[i].view)
+    let rows = last - first + 1u64
+    let all_present = true
+    let r = first
+    while r <= last {
+        let line = b.line(r)
+        let at = fiveed.app.editor.leading(b, line)
+        let present = b.byte(at) is .Some(47u8) && b.byte(at + 1u64) is .Some(47u8)
+        if !present {
+            all_present = false
+        }
+        r = r + 1u64
+    }
+    let act = if action == 2u64 {
+        if all_present { 1u64 } else { 0u64 }
+    } else {
+        action
+    }
+    let edits = Vec.new<fiveed.core.buffer.Edit>()
+    let rr = first
+    while rr <= last {
+        let line = b.line(rr)
+        let at = fiveed.app.editor.leading(b, line)
+        let present = b.byte(at) is .Some(47u8) && b.byte(at + 1u64) is .Some(47u8)
+        if act == 1u64 && present {
+            edits.push(fiveed.core.buffer.Edit.delete(at, at + 2u64))
+        } else if act == 0u64 && !present {
+            edits.push(fiveed.core.buffer.Edit { lo: at, hi: at, text: std.bytes.of_str("//") })
+        }
+        rr = rr + 1u64
+    }
+    let _ = rows
+    edit_many(mut s, move edits)
+}
+
+/// Auto-indent: mode 0 line at cursor, 1 selection range, 2 whole file.
+priv fn auto_indent(mut s: fiveed.app.state.State, mode: u64) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let view = s.panels[i].view
+    let span = if mode == 2u64 {
+        (0u64, b.len())
+    } else if mode == 1u64 {
+        match fiveed.core.buffer.View.selection(view) {
+            .Some(range) => range,
+            .None => (view.cursor, view.cursor),
+        }
+    } else {
+        (view.cursor, view.cursor)
+    }
+    let width = indent_width_of(s)
+    let tabs = indent_tabs_of(s)
+    let tab = tab_width_of(s)
+    let last = b.row(span.1)
+    let prefix_end = b.start(last + 1u64)
+    if prefix_end > fiveed.app.editor.MAX_SYNC_INDENT_BYTES {
+        return false
+    }
+    let plan = fiveed.app.editor.indent_layout(b, prefix_end, width, tab)
+    let first_row = b.row(span.0)
+    let edits = Vec.new<fiveed.core.buffer.Edit>()
+    let r = first_row
+    while r < plan.len() {
+        let entry = plan[r]
+        if !entry.1 {
+            let line = b.line(r)
+            let begin = fiveed.app.editor.leading(b, line)
+            let prefix = fiveed.app.editor.indent_bytes(entry.0, tabs, tab)
+            let cur = fiveed.app.editor.slice_bytes(b, line.0, begin)
+            let same = cur.len() == prefix.len() && std.bytes.eq(cur.view_of(), prefix.view_of())
+            if !same {
+                edits.push(fiveed.core.buffer.Edit { lo: line.0, hi: begin, text: prefix })
+            }
+        }
+        r = r + 1u64
+    }
+    let ok = edit_many(mut s, move edits)
+    if mode != 2u64 {
+        let at = s.panels[i].view.cursor
+        let bb = s.panels[i].doc.buffer
+        let line = bb.line(bb.row(at))
+        let lead = fiveed.app.editor.leading(bb, line)
+        if at < lead {
+            s.panels[i].view.cursor = lead
+        }
+    }
+    ok
+}
+
+/// `move_line_up` / `move_line_down`: swap the cursor row with its neighbour
+/// and put the cursor at the start of the moved line.
+priv fn move_line(mut s: fiveed.app.state.State, up: bool) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let row = b.row(pos)
+    let first = if up {
+        if row == 0u64 { return false } else { row - 1u64 }
+    } else {
+        row
+    }
+    if first + 1u64 >= b.line_count() {
+        return false
+    }
+    let a = b.line(first)
+    let z = b.line(first + 1u64)
+    let bytes = Vec.new<u8>()
+    bytes.push_bytes(fiveed.app.editor.slice_bytes(b, z.0, z.1).view_of())
+    bytes.push_bytes(fiveed.app.editor.slice_bytes(b, a.1, z.0).view_of())
+    let between = a.0 + bytes.len()
+    bytes.push_bytes(fiveed.app.editor.slice_bytes(b, a.0, a.1).view_of())
+    if edit_active(mut s, a.0, z.1, move bytes) {
+        s.panels[i].view.cursor = if up { a.0 } else { between }
+        true
+    } else {
+        false
+    }
+}
+
+/// `to_uppercase` / `to_lowercase`: selection, else the word at the cursor.
+priv fn change_case(mut s: fiveed.app.state.State, upper: bool) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let range = match fiveed.core.buffer.View.selection(s.panels[i].view) {
+        .Some(r) => r,
+        .None => {
+            let lo = pos
+            let hi = pos
+            while lo > 0u64 {
+                match b.byte(lo - 1u64) {
+                    .Some(c) => {
+                        if fiveed.app.editor.is_word_byte(c) { lo = lo - 1u64 } else { break }
+                    }
+                    .None => break,
+                }
+            }
+            while hi < b.len() {
+                match b.byte(hi) {
+                    .Some(c) => {
+                        if fiveed.app.editor.is_word_byte(c) { hi = hi + 1u64 } else { break }
+                    }
+                    .None => break,
+                }
+            }
+            (lo, hi)
+        }
+    }
+    if range.0 == range.1 {
+        return false
+    }
+    let saved = s.panels[i].view
+    let data = fiveed.app.editor.slice_bytes(b, range.0, range.1)
+    let out = Vec.new<u8>()
+    for c in data {
+        if upper {
+            if c >= 97u8 && c <= 122u8 { out.push(c - 32u8) } else { out.push(c) }
+        } else {
+            if c >= 65u8 && c <= 90u8 { out.push(c + 32u8) } else { out.push(c) }
+        }
+    }
+    if edit_active(mut s, range.0, range.1, move out) {
+        s.panels[i].view = saved
+        true
+    } else {
+        false
+    }
+}
+
+/// `clean_trailing_whitespace` / `clean_all_lines`.
+priv fn clean_trailing(mut s: fiveed.app.state.State, all_lines: bool) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let edits = Vec.new<fiveed.core.buffer.Edit>()
+    let n = b.line_count()
+    let row = 0u64
+    while row < n {
+        let line = b.line(row)
+        let at = line.1
+        let floor = if line.1 > fiveed.app.editor.MAX_SCAN {
+            let f = line.1 - fiveed.app.editor.MAX_SCAN
+            if f > line.0 { f } else { line.0 }
+        } else {
+            line.0
+        }
+        let scanning = true
+        while scanning && at > floor {
+            match b.byte(at - 1u64) {
+                .Some(c) => {
+                    if fiveed.app.editor.is_ascii_space(c) { at = at - 1u64 } else { break }
+                }
+                .None => break,
+            }
+        }
+        if at < line.1 && (all_lines || at > line.0) {
+            edits.push(fiveed.core.buffer.Edit.delete(at, line.1))
+        }
+        row = row + 1u64
+    }
+    edit_many(mut s, move edits)
+}
+
+/// `open_long_braces*`: insert `{`, newline, line indent, unit, newline,
+/// line indent and `close` at the cursor (`editing.rs::write_code`).
+priv fn open_long_braces(mut s: fiveed.app.state.State, close: str) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let line = b.line(b.row(pos))
+    let lead = fiveed.app.editor.leading(b, line)
+    let cut = if lead < pos { lead } else { pos }
+    let prefix = fiveed.app.editor.slice_bytes(b, line.0, cut)
+    let nl = newline_bytes(s, i)
+    let data = Vec.new<u8>()
+    data.push(123u8)
+    data.push_bytes(nl.view_of())
+    data.push_bytes(prefix.view_of())
+    fiveed.app.editor.push_indent_unit(indent_width_of(s), indent_tabs_of(s), mut data)
+    let offset = data.len()
+    data.push_bytes(nl.view_of())
+    data.push_bytes(prefix.view_of())
+    data.push_bytes(std.bytes.of_str(close).view_of())
+    if edit_active(mut s, pos, pos, move data) {
+        s.panels[i].view.cursor = pos + offset
+        true
+    } else {
+        false
+    }
+}
+
+/// `write_block` / `if0_off`: enclose the selected rows (or the cursor row)
+/// with `open`/`close` on their own lines (`WriteCode::Enclose`).
+priv fn enclose_lines(mut s: fiveed.app.state.State, open: str, close: str) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let range = match fiveed.core.buffer.View.selection(s.panels[i].view) {
+        .Some(r) => r,
+        .None => (pos, pos),
+    }
+    let a = b.start(b.row(range.0))
+    let z = b.line(b.row(range.1)).1
+    let nl = newline_bytes(s, i)
+    let open_text = Vec.new<u8>()
+    open_text.push_bytes(std.bytes.of_str(open).view_of())
+    open_text.push_bytes(nl.view_of())
+    let close_text = Vec.new<u8>()
+    close_text.push_bytes(nl.view_of())
+    close_text.push_bytes(std.bytes.of_str(close).view_of())
+    let ok = if a == z {
+        let data = Vec.new<u8>()
+        data.push_bytes(open_text.view_of())
+        data.push_bytes(close_text.view_of())
+        edit_active(mut s, a, a, move data)
+    } else {
+        let edits = Vec.new<fiveed.core.buffer.Edit>()
+        edits.push(fiveed.core.buffer.Edit { lo: a, hi: a, text: open_text })
+        edits.push(fiveed.core.buffer.Edit { lo: z, hi: z, text: close_text })
+        edit_many(mut s, move edits)
+    }
+    if ok {
+        s.panels[i].view.cursor = pos + open.len() + nl.len()
+        true
+    } else {
+        false
+    }
+}
+
+/// `write_note` / `write_todo` / `write_hack` (`WriteCode::Tag`).
+priv fn write_tag(mut s: fiveed.app.state.State, tag: str) -> bool {
+    let name: str = match s.config.string("user_name") {
+        .Some(v) => v.to_owned(),
+        .None => "".clone(),
+    }
+    let label = if name.len() == 0u64 {
+        "// ${tag}: "
+    } else {
+        "// ${tag}(${name}): "
+    }
+    insert_text(mut s, std.bytes.of_str(label))
+}
+
+/// Seek a boundary and move the cursor: kind 0 alpha, 1 whitespace, 2 token,
+/// 3 whitespace-or-token.
+priv fn boundary_move(mut s: fiveed.app.state.State, right: bool, kind: u64, camel: bool) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let to = match kind {
+        0u64 => fiveed.app.editor.boundary(b, pos, right, true, camel),
+        1u64 => fiveed.app.editor.boundary(b, pos, right, false, false),
+        2u64 => fiveed.app.editor.token_boundary(b, pos, right),
+        3u64 => fiveed.app.editor.whitespace_or_token_boundary(b, pos, right),
+        _ => pos,
+    }
+    s.panels[i].view.cursor = to
+    true
+}
+
+/// Boundary deletes: 0 snipe backward, 1 snipe forward, 2 backspace alpha,
+/// 3 delete alpha (`editing.rs::editing_command`).
+priv fn boundary_delete(mut s: fiveed.app.state.State, kind: u64) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let range = if kind == 0u64 {
+        let to = fiveed.app.editor.whitespace_or_token_boundary(b, pos, false)
+        let end = fiveed.app.editor.whitespace_or_token_boundary(b, to, true)
+        (to, if pos < end { pos } else { end })
+    } else if kind == 1u64 {
+        let to = fiveed.app.editor.whitespace_or_token_boundary(b, pos, true)
+        let start = fiveed.app.editor.whitespace_or_token_boundary(b, to, false)
+        (if pos > start { pos } else { start }, to)
+    } else if kind == 2u64 {
+        let to = fiveed.app.editor.boundary(b, pos, false, true, false)
+        (if to < pos { to } else { pos }, if to > pos { to } else { pos })
+    } else {
+        let to = fiveed.app.editor.boundary(b, pos, true, true, false)
+        (if to < pos { to } else { pos }, if to > pos { to } else { pos })
+    }
+    if range.0 < range.1 {
+        edit_active(mut s, range.0, range.1, Vec.new<u8>())
+    } else {
+        false
+    }
+}
+
+/// Blank-line motions: target 0 line start, 1 line end, 2 leading indent.
+priv fn blank_line_move(mut s: fiveed.app.state.State, forward: bool, target: u64) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let row = fiveed.app.editor.blank_row(b, b.row(s.panels[i].view.cursor), forward)
+    let line = b.line(row)
+    s.panels[i].view.cursor = if target == 0u64 {
+        line.0
+    } else if target == 1u64 {
+        line.1
+    } else {
+        fiveed.app.editor.leading(b, line)
+    }
+    true
+}
+
+/// Keep the clipboard history in sync with `s.clipboard` (agent copy sets the
+/// string directly; the top of the history is its newest entry).
+priv fn clipboard_sync(mut s: fiveed.app.state.State) {
+    if s.clipboard.len() > 0u64 {
+        let n = s.clipboard_history.len()
+        let same = n > 0u64 && s.clipboard_history[n - 1u64] == s.clipboard
+        if !same {
+            s.clipboard_history.push(s.clipboard.clone())
+            clipboard_trim(mut s)
+        }
+    }
+}
+
+priv fn clipboard_trim(mut s: fiveed.app.state.State) {
+    while s.clipboard_history.len() > 64u64 {
+        let _ = s.clipboard_history.try_remove(0u64)
+    }
+    let n = s.clipboard_history.len()
+    let total = 0u64
+    let keep = 0u64
+    let i = n
+    while i > 0u64 {
+        i = i - 1u64
+        let l = s.clipboard_history[i].len()
+        if keep > 0u64 && total + l > 16_777_216u64 {
+            break
+        }
+        total = total + l
+        keep = keep + 1u64
+    }
+    while s.clipboard_history.len() > keep {
+        let _ = s.clipboard_history.try_remove(0u64)
+    }
+}
+
+priv fn clipboard_top(s: fiveed.app.state.State) -> str {
+    let n = s.clipboard_history.len()
+    if n > 0u64 {
+        s.clipboard_history[n - 1u64].clone()
+    } else {
+        "".clone()
+    }
+}
+
+/// Add a clip. Returns false when it equals the current top clip (the
+/// reference keeps the paste range in that case).
+priv fn clipboard_record(mut s: fiveed.app.state.State, text: str) -> bool {
+    clipboard_sync(mut s)
+    let top = clipboard_top(s)
+    if top == text {
+        s.clipboard = text.clone()
+        return false
+    }
+    s.paste_last = Option.None
+    s.clipboard = text.clone()
+    s.clipboard_history.push(text.clone())
+    clipboard_trim(mut s)
+    true
+}
+
+/// `copy`: selection, else the current line (without its terminator).
+priv fn copy_active(mut s: fiveed.app.state.State) -> bool {
+    let i = active_ix(s)
+    let b = s.panels[i].doc.buffer
+    let range = match fiveed.core.buffer.View.selection(s.panels[i].view) {
+        .Some(r) => r,
+        .None => {
+            let row = b.row(s.panels[i].view.cursor)
+            b.line(row)
+        }
+    }
+    if range.0 >= range.1 {
+        return false
+    }
+    let bytes = fiveed.app.editor.slice_bytes(b, range.0, range.1)
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    clipboard_record(mut s, text)
+}
+
+priv fn clear_clipboard(mut s: fiveed.app.state.State) -> bool {
+    s.clipboard = "".clone()
+    s.clipboard_history.clear()
+    s.paste_last = Option.None
+    true
+}
+
+/// Paste: kind 0 New, 1 Next, 2 Multi; `indents` re-indents code buffers.
+priv fn paste_apply(mut s: fiveed.app.state.State, kind: u64, indents: bool) -> bool {
+    clipboard_sync(mut s)
+    if s.clipboard_history.len() == 0u64 {
+        return false
+    }
+    let i = active_ix(s)
+    let pane_id = s.panels[i].id
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let rev = fiveed.core.buffer.Buffer.revision(b)
+    let view = s.panels[i].view
+    let last: Option<fiveed.app.state.PasteMark> = Option.None
+    match s.paste_last {
+        .Some(m) => {
+            if m.pane_id == pane_id && m.revision == rev && m.hi == pos {
+                let mark_ok = match view.mark {
+                    .None => true,
+                    .Some(mk) => mk == m.lo,
+                }
+                if mark_ok {
+                    last = Option.Some(m)
+                }
+            }
+        }
+        .None => (),
+    }
+    let hlen = s.clipboard_history.len()
+    let index = 0u64
+    let handled = false
+    match last {
+        .Some(m) if kind == 1u64 => {
+            index = (m.index + 1u64) % hlen
+            let text = s.clipboard_history[hlen - 1u64 - index].clone()
+            let bytes = std.bytes.of_str(text.clone())
+            let tlen = text.len()
+            if edit_active(mut s, m.lo, m.hi, bytes) {
+                s.panels[i].view.mark = Option.Some(m.lo)
+                s.panels[i].view.cursor = m.lo + tlen
+                handled = true
+            }
+        }
+        .Some(m) if kind == 2u64 => {
+            index = (m.index + 1u64) % hlen
+            let clip = s.clipboard_history[hlen - 1u64 - index].clone()
+            let bytes = Vec.new<u8>()
+            bytes.push(10u8)
+            bytes.push_bytes(std.bytes.of_str(clip.clone()).view_of())
+            if edit_active(mut s, m.hi, m.hi, bytes) {
+                s.panels[i].view.mark = Option.Some(m.hi + 1u64)
+                s.panels[i].view.cursor = m.hi + 1u64 + clip.len()
+                handled = true
+            }
+        }
+        _ => (),
+    }
+    if !handled {
+        let range = match fiveed.core.buffer.View.selection(view) {
+            .Some(r) => {
+                if s.mode is .NotepadLike { r } else { (pos, pos) }
+            }
+            .None => (pos, pos),
+        }
+        let text = s.clipboard_history[hlen - 1u64].clone()
+        let bytes = std.bytes.of_str(text.clone())
+        let tlen = text.len()
+        if !edit_active(mut s, range.0, range.1, bytes) {
+            return false
+        }
+        s.panels[i].view.mark = Option.Some(range.0)
+        s.panels[i].view.cursor = range.0 + tlen
+    }
+    if indents && is_code_buffer(s) {
+        let _ = auto_indent(mut s, 1u64)
+    }
+    let v = s.panels[i].view
+    let sel = match fiveed.core.buffer.View.selection(v) {
+        .Some(r) => r,
+        .None => (v.cursor, v.cursor),
+    }
+    s.paste_last = Option.Some(fiveed.app.state.PasteMark {
+        pane_id,
+        revision: fiveed.core.buffer.Buffer.revision(s.panels[i].doc.buffer),
+        lo: sel.0,
+        hi: sel.1,
+        index,
+    })
+    true
+}
+
+/// Start an interactive multi-paste (`clipboard.rs::start_multi_paste`).
+pub fn start_multi_paste(mut s: fiveed.app.state.State, count: u64) -> bool {
+    clipboard_sync(mut s)
+    if s.clipboard_history.len() == 0u64 {
+        return false
+    }
+    let i = active_ix(s)
+    let pos = s.panels[i].view.cursor
+    let st = fiveed.app.state.MultiPasteState {
+        pane_id: s.panels[i].id,
+        has_revision: false,
+        revision: 0u64,
+        lo: pos,
+        hi: pos,
+        count: if count < 1u64 { 1u64 } else { count },
+        old_to_new: true,
+    }
+    if refresh_multi_paste(mut s, mut st) {
+        s.multi_paste = Option.Some(st)
+        true
+    } else {
+        false
+    }
+}
+
+priv fn refresh_multi_paste(mut s: fiveed.app.state.State, mut m: fiveed.app.state.MultiPasteState) -> bool {
+    let i = active_ix(s)
+    if s.panels[i].id != m.pane_id {
+        return false
+    }
+    let b = s.panels[i].doc.buffer
+    let rev = fiveed.core.buffer.Buffer.revision(b)
+    if m.has_revision && m.revision != rev {
+        return false
+    }
+    if m.hi > fiveed.core.buffer.Buffer.len(b) {
+        return false
+    }
+    let hlen = s.clipboard_history.len()
+    if hlen == 0u64 {
+        return false
+    }
+    let count = if m.count < 1u64 {
+        1u64
+    } else if m.count > hlen {
+        hlen
+    } else {
+        m.count
+    }
+    m.count = count
+    let text = Vec.new<u8>()
+    let k = 0u64
+    while k < count {
+        if k > 0u64 {
+            text.push(10u8)
+        }
+        let idx = if m.old_to_new { count - 1u64 - k } else { k }
+        let clip = s.clipboard_history[hlen - 1u64 - idx].clone()
+        text.push_bytes(std.bytes.of_str(clip).view_of())
+        k = k + 1u64
+    }
+    let tlen = text.len()
+    let cur = fiveed.app.editor.slice_bytes(b, m.lo, m.hi)
+    let same = cur.len() == tlen && std.bytes.eq(cur.view_of(), text.view_of())
+    if !m.has_revision || !same {
+        let start = m.lo
+        if !edit_active(mut s, m.lo, m.hi, move text) {
+            return false
+        }
+        s.panels[i].view.mark = Option.Some(start)
+        s.panels[i].view.cursor = start + tlen
+        m.lo = start
+        m.hi = start + tlen
+        m.revision = fiveed.core.buffer.Buffer.revision(s.panels[i].doc.buffer)
+        m.has_revision = true
+    }
+    true
+}
+
+priv fn abort_multi_paste(mut s: fiveed.app.state.State, m: fiveed.app.state.MultiPasteState) {
+    let i = active_ix(s)
+    if s.panels[i].id != m.pane_id || !m.has_revision {
+        return
+    }
+    let rev = fiveed.core.buffer.Buffer.revision(s.panels[i].doc.buffer)
+    if rev == m.revision {
+        if edit_active(mut s, m.lo, m.hi, Vec.new<u8>()) {
+            s.panels[i].view.mark = Option.None
+        }
+    }
+}
+
+/// Keys while an interactive multi-paste owns the keyboard: Up/Down change
+/// the clip count, R reverses, Return keeps the text, Escape removes it; any
+/// other key is consumed untouched.
+priv fn multi_paste_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> (bool, bool) {
+    let m = match s.multi_paste {
+        .Some(v) => v,
+        .None => return (false, false),
+    }
+    let pair = match key_name_for(s, ev) {
+        .Some(p) => p,
+        .None => return (true, false),
+    }
+    let name = pair.0
+    let mods = pair.1
+    if name == "Return" {
+        s.multi_paste = Option.None
+        return (true, true)
+    }
+    if name == "Escape" {
+        abort_multi_paste(mut s, m)
+        s.multi_paste = Option.None
+        return (true, true)
+    }
+    let plain = (mods & 251u8) == 0u8
+    let changed = false
+    if plain {
+        if name == "Up" {
+            m.count = if m.count > 1u64 { m.count - 1u64 } else { 1u64 }
+            changed = refresh_multi_paste(mut s, mut m)
+        } else if name == "Down" {
+            m.count = m.count + 1u64
+            changed = refresh_multi_paste(mut s, mut m)
+        } else if name == "R" {
+            m.old_to_new = !m.old_to_new
+            changed = refresh_multi_paste(mut s, mut m)
+        }
+    }
+    s.multi_paste = Option.Some(m)
+    (true, changed)
+}
+
+/// First byte of the identifier ending at `pos`, or None when there is none
+/// (or the identifier is longer than `MAX_WORD_BYTES`).
+priv fn word_prefix_start(b: fiveed.core.buffer.Buffer, pos: u64) -> Option<u64> {
+    let floor = if pos > 4096u64 { pos - 4096u64 } else { 0u64 }
+    let start = pos
+    while start > floor {
+        match b.byte(start - 1u64) {
+            .Some(c) => {
+                if fiveed.app.editor.is_word_byte(c) { start = start - 1u64 } else { break }
+            }
+            .None => break,
+        }
+    }
+    if start == pos {
+        return Option.None
+    }
+    if start == floor && floor > 0u64 {
+        match b.byte(start - 1u64) {
+            .Some(c) => {
+                if fiveed.app.editor.is_word_byte(c) {
+                    return Option.None
+                }
+            }
+            .None => (),
+        }
+    }
+    Option.Some(start)
+}
+
+/// `word_complete`: cycle candidates from words in the buffer starting with
+/// the identifier prefix, ending with the prefix itself.
+priv fn complete_word(mut s: fiveed.app.state.State) -> bool {
+    let i = active_ix(s)
+    let pane_id = s.panels[i].id
+    let b = s.panels[i].doc.buffer
+    let pos = s.panels[i].view.cursor
+    let rev = fiveed.core.buffer.Buffer.revision(b)
+    let existing: Option<fiveed.app.state.CompletionState> = match s.completion {
+        .Some(c) => {
+            if c.pane_id == pane_id && c.revision == rev && c.hi == pos && c.candidates.len() > 0u64 {
+                Option.Some(c.clone())
+            } else {
+                Option.None
+            }
+        }
+        .None => Option.None,
+    }
+    let state = match existing {
+        .Some(c) => c,
+        .None => {
+            let lo = match word_prefix_start(b, pos) {
+                .Some(v) => v,
+                .None => return false,
+            }
+            let pbytes = fiveed.app.editor.slice_bytes(b, lo, pos)
+            let prefix = std.text.from_utf8_lossy(pbytes.view_of())
+            let plen = prefix.len()
+            let len = fiveed.core.buffer.Buffer.len(b)
+            let budget = 1_048_576u64
+            let wlo = if len <= budget {
+                0u64
+            } else {
+                let half = budget / 2u64
+                if pos > half { pos - half } else { 0u64 }
+            }
+            let whi = if wlo + budget < len { wlo + budget } else { len }
+            let data = fiveed.app.editor.slice_bytes(b, wlo, whi)
+            let hits = Vec.new<(u64, str)>()
+            let k = 0u64
+            let n = data.len()
+            while k < n {
+                let c = data[k]
+                if !fiveed.app.editor.is_word_byte(c) {
+                    k = k + 1u64
+                    continue
+                }
+                let st = k
+                while k < n && fiveed.app.editor.is_word_byte(data[k]) {
+                    k = k + 1u64
+                }
+                let en = k
+                let wlen = en - st
+                if wlen <= plen || wlen > 4096u64 {
+                    continue
+                }
+                if st == 0u64 && wlo > 0u64 {
+                    continue
+                }
+                if en == n && whi < len {
+                    continue
+                }
+                let word_bytes = data[st..en]
+                let word = std.text.from_utf8_lossy(word_bytes)
+                if word.len() < plen {
+                    continue
+                }
+                let match_ok = true
+                let q = 0u64
+                while q < plen {
+                    if word.byte(q) != prefix.byte(q) {
+                        match_ok = false
+                        break
+                    }
+                    q = q + 1u64
+                }
+                if !match_ok {
+                    continue
+                }
+                let at = wlo + st
+                if at == lo || hits.len() >= 8192u64 {
+                    continue
+                }
+                let d = if at > pos { at - pos } else { pos - at }
+                hits.push((d, word))
+                let j = hits.len() - 1u64
+                let jj = j
+                while jj > 0u64 && hits[jj - 1u64].0 > hits[jj].0 {
+                    hits.swap(jj - 1u64, jj)
+                    jj = jj - 1u64
+                }
+            }
+            let cands = Vec.new<str>()
+            let seen = Vec.new<str>()
+            let h = 0u64
+            while h < hits.len() && cands.len() < 8192u64 {
+                let w = hits[h].1.clone()
+                let dup = false
+                for e in seen {
+                    if e == w {
+                        dup = true
+                        break
+                    }
+                }
+                if !dup {
+                    seen.push(w.clone())
+                    cands.push(w)
+                }
+                h = h + 1u64
+            }
+            if cands.len() == 0u64 {
+                return false
+            }
+            cands.push(prefix.clone())
+            fiveed.app.state.CompletionState {
+                pane_id,
+                revision: rev,
+                lo,
+                hi: pos,
+                candidates: cands,
+                index: 0u64,
+            }
+        }
+    };
+    let text = state.candidates[state.index].clone()
+    let tlen = text.len()
+    let bytes = std.bytes.of_str(text)
+    if !edit_active(mut s, state.lo, state.hi, bytes) {
+        return false
+    }
+    s.panels[i].view.cursor = state.lo + tlen
+    let next_index = (state.index + 1u64) % state.candidates.len()
+    s.completion = Option.Some(fiveed.app.state.CompletionState {
+        pane_id: state.pane_id,
+        revision: fiveed.core.buffer.Buffer.revision(s.panels[i].doc.buffer),
+        lo: state.lo,
+        hi: state.lo + tlen,
+        candidates: state.candidates,
+        index: next_index,
+    })
+    true
 }
 
 priv fn open_git_panel(mut s: fiveed.app.state.State) -> tui.Action {
@@ -907,6 +2155,18 @@ priv fn open_agent_at(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
 }
 
 priv fn close_agent_panel(mut s: fiveed.app.state.State) -> tui.Action {
+    // Control+Shift+W closes the pane itself: removing it from `panes` makes
+    // the next `Session.sync` stop its terminal and report the exit.
+    if s.agents.open {
+        match s.agents.active {
+            .Some(ix) => {
+                if ix < s.agents.panes.len() {
+                    fiveed.app.agent_panel.close_pane(mut s, ix)
+                }
+            }
+            .None => (),
+        }
+    }
     fiveed.app.agent_panel.AgentPanelState.close(mut s.agents)
     match s.overlay {
         .Some(p) => match p {
@@ -922,18 +2182,10 @@ priv fn close_agent_panel(mut s: fiveed.app.state.State) -> tui.Action {
 }
 
 priv fn agent_follow_toggle(mut s: fiveed.app.state.State) -> tui.Action {
-    match s.agents.active {
-        .Some(ix) => {
-            if ix < s.agents.panes.len() {
-                let next = !s.agents.panes[ix].follow
-                s.agents.panes[ix].follow = next
-                tui.Action.Redraw
-            } else {
-                tui.Action.None
-            }
-        }
-        .None => tui.Action.None,
-    }
+    // Follow is global (docs/agents.md): read config once, flip it, sync panes.
+    fiveed.app.agent_panel.ensure_config(mut s)
+    fiveed.app.agent_panel.toggle_follow(mut s)
+    tui.Action.Redraw
 }
 
 priv fn agent_scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
@@ -942,11 +2194,13 @@ priv fn agent_scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
             if ix < s.agents.panes.len() {
                 let total = s.agents.panes[ix].lines.len()
                 let cur = s.agents.panes[ix].scroll
+                let rows = s.agents.panes[ix].rows
+                let page: u64 = if rows > 1u16 { rows.to_u64() - 1u64 } else { 1u64 }
                 let next = if down {
-                    let want = cur + 10u64
+                    let want = cur + page
                     if want > total { total } else { want }
                 } else {
-                    if cur <= 10u64 { 0u64 } else { cur - 10u64 }
+                    if cur <= page { 0u64 } else { cur - page }
                 }
                 s.agents.panes[ix].scroll = next
                 tui.Action.Redraw
@@ -973,6 +2227,16 @@ priv fn agent_scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
 /// asks for a name; the M6.5 run loop performs the disk write/read. Commands
 /// that require `std.sys.Fs` or a live session are deferred to M6.4/M6.5.
 pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command) -> tui.Action {
+    // Like the reference `begin_key`/`dispatch`: any command other than a
+    // completion keeps the completion cycle; any command other than an
+    // extending paste drops the chained paste range.
+    if !(cmd is .WordComplete) {
+        s.completion = Option.None
+    }
+    let extends_paste = cmd is .PasteNext | .PasteNextAndIndent | .MultiPaste
+    if !extends_paste {
+        s.paste_last = Option.None
+    }
     match cmd {
         .Exit5ed => {
             s.quit = true
@@ -981,6 +2245,9 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
 
         // --- focus and panels ------------------------------------------------
         .ChangeActivePanel | .BasicChangeActivePanel => {
+            if leave_overlay(mut s) {
+                return tui.Action.Redraw
+            }
             let n = s.panels.len()
             if n == 0u64 {
                 tui.Action.None
@@ -991,6 +2258,9 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             }
         }
         .ChangeActivePanelBackwards => {
+            if leave_overlay(mut s) {
+                return tui.Action.Redraw
+            }
             let n = s.panels.len()
             if n == 0u64 {
                 tui.Action.None
@@ -1149,9 +2419,20 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         .DuplicateLine => {
             if duplicate_line(mut s) { tui.Action.Redraw } else { tui.Action.None }
         }
-        .DeleteRange | .Cut => {
+        .DeleteRange => {
             if delete_selection(mut s) {
                 fiveed.app.state.State.note(mut s, "Deleted range")
+                tui.Action.Redraw
+            } else {
+                tui.Action.None
+            }
+        }
+        .Cut => {
+            let copied = copy_active(mut s)
+            if delete_selection(mut s) {
+                fiveed.app.state.State.note(mut s, "Deleted range")
+                tui.Action.Redraw
+            } else if copied {
                 tui.Action.Redraw
             } else {
                 tui.Action.None
@@ -1271,17 +2552,29 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
 
         // --- listers ---------------------------------------------------------
         .CommandLister => open_command_lister(mut s),
-        .ProjectCommandLister => {
-            open_empty_lister(mut s, fiveed.app.listers.ListerKind.ProjectCommands)
-        }
+        .ProjectCommandLister => open_project_lister(mut s),
         .InteractiveSwitchBuffer | .InteractiveKillBuffer => open_buffer_lister(mut s),
         .AgentOpen => open_agent_lister(mut s),
-        .ViewJumpListWithLister
-        | .ListAllFunctionsAllBuffers
-        | .ListAllFunctionsAllBuffersLister
-        | .ListAllFunctionsCurrentBuffer
-        | .ListAllFunctionsCurrentBufferLister
-        | .ListAllLocations
+        .ViewJumpListWithLister => {
+            if fiveed.app.jumps.jump_lister(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsAllBuffers => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_list(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsAllBuffersLister => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_lister(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsCurrentBuffer => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_list(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllFunctionsCurrentBufferLister => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.function_lister(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ListAllLocations
         | .ListAllLocationsCaseInsensitive
         | .ListAllLocationsOfIdentifier
         | .ListAllLocationsOfIdentifierCaseInsensitive
@@ -1307,157 +2600,664 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         .AgentFollowToggle => agent_follow_toggle(mut s),
         .AgentScrollPageUp => agent_scroll(mut s, false),
         .AgentScrollPageDown => agent_scroll(mut s, true),
+        .AgentCopyScreen => {
+            if agent_active_valid(s) {
+                s.agent_input.push(fiveed.app.state.AgentInput.Copy)
+                tui.Action.Redraw
+            } else {
+                tui.Action.None
+            }
+        }
+        .AgentPaste => {
+            if s.clipboard.len() > 0u64 && agent_active_valid(s) {
+                s.agent_input.push(fiveed.app.state.AgentInput.Paste(s.clipboard.clone()))
+                tui.Action.Redraw
+            } else {
+                tui.Action.None
+            }
+        }
 
-        // --- deferred: keyboard macros (m6-app.md §1, §11) -------------------
-        .KeyboardMacroStartRecording
-        | .KeyboardMacroFinishRecording
-        | .KeyboardMacroReplay => tui.Action.None,
+        // --- keyboard macros (`*keyboard*`, docs/using.md) --------------------
+        .KeyboardMacroStartRecording => {
+            if s.macro_recording {
+                tui.Action.None
+            } else {
+                s.macro_recording = true
+                s.keyboard.clear()
+                fiveed.app.state.State.note(mut s, "Recording macro")
+                tui.Action.Redraw
+            }
+        }
+        .KeyboardMacroFinishRecording => {
+            if !s.macro_recording {
+                tui.Action.None
+            } else {
+                s.macro_recording = false
+                let n = s.keyboard.len()
+                fiveed.app.state.State.note(mut s, "Recorded ${n} events")
+                tui.Action.Redraw
+            }
+        }
+        .KeyboardMacroReplay => {
+            if s.macro_recording || s.keyboard.len() == 0u64 {
+                tui.Action.None
+            } else {
+                let names = Vec.new<str>()
+                for line in s.keyboard {
+                    names.push(line.clone())
+                }
+                let n = names.len()
+                let ran = false
+                for i in 0..n {
+                    if s.quit {
+                        break
+                    }
+                    match command_by_name(names[i].clone()) {
+                        .Some(cmd) => {
+                            if !is_macro_command(cmd) {
+                                let _ = apply(mut s, cmd)
+                                ran = true
+                            }
+                        }
+                        .None => (),
+                    }
+                }
+                if ran { tui.Action.Redraw } else { tui.Action.None }
+            }
+        }
 
-        // --- deferred: snippets / word completion (m6-app.md §1, §11) --------
-        .SnippetLister | .WordComplete => tui.Action.None,
+        // --- snippets and word completion ------------------------------------
+        .SnippetLister => open_snippet_lister(mut s),
+        .WordComplete => {
+            if complete_word(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
 
-        // --- deferred: project load/commands/reprint (M6.5; m6-app.md §11) ---
-        .LoadProject
-        | .ProjectCommandF1
-        | .ProjectCommandF2
-        | .ProjectCommandF3
-        | .ProjectCommandF4
-        | .ProjectCommandF5
-        | .ProjectCommandF6
-        | .ProjectCommandF7
-        | .ProjectCommandF8
-        | .ProjectCommandF9
-        | .ProjectCommandF10
-        | .ProjectCommandF11
-        | .ProjectCommandF12
-        | .ProjectCommandF13
-        | .ProjectCommandF14
-        | .ProjectCommandF15
-        | .ProjectCommandF16
-        | .ProjectFkeyCommand
-        | .ProjectGoToRootDirectory
-        | .ProjectReprint => tui.Action.None,
+        // --- project load/commands (M6.5; m6-app.md §11) ---------------------
+        // `Project.load`, `Project.command` and the project's shell command
+        // need `std.sys.Fs`/`Process`; `apply` is pure, so it queues the work
+        // in `s.pending` for `handle_msg` to submit as a job.
+        .LoadProject => {
+            s.pending.push(fiveed.app.state.Msg.ProjectLoad)
+            tui.Action.Redraw
+        }
+        .ProjectCommandF1 => project_key_command(mut s, "F1"),
+        .ProjectCommandF2 => project_key_command(mut s, "F2"),
+        .ProjectCommandF3 => project_key_command(mut s, "F3"),
+        .ProjectCommandF4 => project_key_command(mut s, "F4"),
+        .ProjectCommandF5 => project_key_command(mut s, "F5"),
+        .ProjectCommandF6 => project_key_command(mut s, "F6"),
+        .ProjectCommandF7 => project_key_command(mut s, "F7"),
+        .ProjectCommandF8 => project_key_command(mut s, "F8"),
+        .ProjectCommandF9 => project_key_command(mut s, "F9"),
+        .ProjectCommandF10 => project_key_command(mut s, "F10"),
+        .ProjectCommandF11 => project_key_command(mut s, "F11"),
+        .ProjectCommandF12 => project_key_command(mut s, "F12"),
+        .ProjectCommandF13 => project_key_command(mut s, "F13"),
+        .ProjectCommandF14 => project_key_command(mut s, "F14"),
+        .ProjectCommandF15 => project_key_command(mut s, "F15"),
+        .ProjectCommandF16 => project_key_command(mut s, "F16"),
+        .ProjectFkeyCommand => project_key_command(mut s, fkey_for(s.last_key.clone())),
+        .ProjectGoToRootDirectory => {
+            // "Changes 5ed's hot directory to the root directory of the
+            // currently loaded project. With no loaded project nothing
+            // happens." (docs/commands.md)
+            match s.project {
+                .Some(p) => {
+                    let root = p.root.clone()
+                    s.root = root.clone()
+                    fiveed.app.state.State.note(mut s, root)
+                    tui.Action.Redraw
+                }
+                .None => tui.Action.None,
+            }
+        }
+        // `project_reprint` rewrites the project file through `Project.reprint`
+        // and `Document.save`, which need `std.sys.Fs`/`Arena`; `apply` is pure,
+        // so it queues the work for `handle_msg` to submit as a job.
+        .ProjectReprint => {
+            if s.project is .None {
+                fiveed.app.state.State.note(mut s, "Load a project first")
+                tui.Action.None
+            } else {
+                s.pending.push(fiveed.app.state.Msg.ProjectReprint)
+                tui.Action.Redraw
+            }
+        }
 
-        // --- deferred: shell execution (M6.5; repeat explicitly deferred) ----
-        .ExecuteAnyCli | .ExecutePreviousCli | .GoToUserDirectory => tui.Action.None,
+        // --- shell execution (docs/using.md) ---------------------------------
+        .ExecuteAnyCli => {
+            open_prompt(mut s, fiveed.app.prompt.PromptKind.ExecuteCli, "Output buffer")
+        }
+        .ExecutePreviousCli => {
+            match s.last_cli {
+                .Some(_) => {
+                    s.pending.push(fiveed.app.state.Msg.ExecutePreviousCli)
+                    tui.Action.Redraw
+                }
+                .None => {
+                    fiveed.app.state.State.note(mut s, "No previous CLI command")
+                    tui.Action.None
+                }
+            }
+        }
+        .GoToUserDirectory => {
+            s.pending.push(fiveed.app.state.Msg.GoToUserDirectory)
+            tui.Action.Redraw
+        }
 
-        // --- deferred: git panel actions live in git_panel.handle_key (M6.3) -
-        // (no command variants here; history rewrites are deferred in §11)
+        // --- git panel actions live in git_panel.handle_key (M6.3) -----------
+        // (no command variants here; history rewrites run from the panel)
 
-        // --- deferred: display/theme/font keys (m6-app.md §11) --------------
-        .AllowMouse
-        | .DefaultFileExternallyModified
-        | .DefaultStartup
-        | .DefaultTryExit
-        | .DefaultViewInputHandler
-        | .ToggleHighlightEnclosingScopes
-        | .ToggleHighlightLineAtCursor
-        | .ToggleLineNumbers
-        | .ToggleLineWrap
-        | .ToggleParenMatchingHelper
-        | .ToggleShowWhitespace
-        | .ToggleVirtualWhitespace => tui.Action.None,
+        // --- interface toggles: flip the stored `State.theme` field ----------
+        // The terminal renderer hook lives in editor.blood / draw.blood; these
+        // arms keep the state in step so the toggle commands are real.
+        .ToggleHighlightEnclosingScopes => {
+            s.theme.use_scope_highlight = !s.theme.use_scope_highlight
+            tui.Action.Redraw
+        }
+        .ToggleHighlightLineAtCursor => {
+            s.theme.highlight_line_at_cursor = !s.theme.highlight_line_at_cursor
+            tui.Action.Redraw
+        }
+        .ToggleLineNumbers => {
+            s.theme.show_line_number_margins = !s.theme.show_line_number_margins
+            tui.Action.Redraw
+        }
+        .ToggleLineWrap => {
+            s.theme.enable_output_wrapping = !s.theme.enable_output_wrapping
+            tui.Action.Redraw
+        }
+        .ToggleParenMatchingHelper => {
+            s.theme.use_paren_helper = !s.theme.use_paren_helper
+            tui.Action.Redraw
+        }
+        .ToggleShowWhitespace => {
+            s.theme.show_whitespace = !s.theme.show_whitespace
+            tui.Action.Redraw
+        }
+        .ToggleVirtualWhitespace => {
+            s.theme.enable_virtual_whitespace = !s.theme.enable_virtual_whitespace
+            tui.Action.Redraw
+        }
 
-        // --- deferred: clipboard / multi-paste / agent clipboard (M6.4) ------
-        .AgentCopyScreen | .AgentPaste | .ClearClipboard | .Copy | .Paste
-        | .PasteAndIndent | .PasteNext | .PasteNextAndIndent | .MultiPaste
-        | .MultiPasteInteractive | .MultiPasteInteractiveQuick => tui.Action.None,
+        // --- default handlers and mouse (`docs/commands.md`) ------------------
+        .AllowMouse => {
+            s.mouse = true
+            tui.Action.Redraw
+        }
+        .DefaultFileExternallyModified => {
+            // "Responds to a file that changed on disk: reloads its buffer when
+            // the buffer has no unsaved changes and reload_changed_files is
+            // true, and otherwise prints a message."
+            let i = active_ix(s)
+            if s.panels[i].dirty() {
+                fiveed.app.state.State.note(mut s, "Modified externally, and has unsaved changes")
+                tui.Action.None
+            } else if s.config.flag("reload_changed_files", true) {
+                match s.panels[i].doc.path() {
+                    .Some(_) => {
+                        s.pending.push(fiveed.app.state.Msg.ReloadFromDisk)
+                        tui.Action.Redraw
+                    }
+                    .None => tui.Action.None,
+                }
+            } else {
+                tui.Action.None
+            }
+        }
+        .DefaultStartup => {
+            // "Runs when 5ed starts": with no pane at all, start on a scratch
+            // buffer, then show the file list of the loaded project.
+            if s.panels.len() == 0u64 {
+                let id = fiveed.app.state.State.allocate(mut s)
+                s.panels.push(fiveed.app.editor.EditorPane.new(id))
+            }
+            open_file_lister(mut s)
+        }
+        .DefaultTryExit => {
+            // "Runs when the window is closed: asks first when a buffer has
+            // unsaved changes, then exits."
+            let dirty = dirty_count(s)
+            if dirty == 0u64 {
+                s.quit = true
+                tui.Action.Quit
+            } else {
+                s.exit_confirm = true
+                fiveed.app.prompt.PromptState.ask(
+                    mut s.prompt,
+                    fiveed.app.prompt.PromptKind.Confirm,
+                    "${dirty} buffer(s) have unsaved changes. Quit anyway?",
+                    "",
+                )
+                s.focus = fiveed.app.state.Focus.Prompt
+                tui.Action.Redraw
+            }
+        }
+        .DefaultViewInputHandler => {
+            // "Reads the keys, the mouse and the typed text and runs the
+            // command bound to them." The event loop already routes input to
+            // the focused surface, so this is the normal editor input.
+            tui.Action.None
+        }
 
-        // --- deferred: code-aware motion and scope/comment/code commands -----
-        .AutoIndentLineAtCursor
-        | .AutoIndentRange
-        | .AutoIndentWholeFile
-        | .BackspaceAlphaNumericBoundary
-        | .CleanAllLines
-        | .CleanTrailingWhitespace
-        | .CloseAllCode
-        | .CommentLine
-        | .CommentLineToggle
-        | .DeleteAlphaNumericBoundary
-        | .DeleteCurrentScope
-        | .If0Off
-        | .MoveLeftAlphaNumericBoundary
-        | .MoveLeftAlphaNumericOrCamelBoundary
-        | .MoveLeftTokenBoundary
-        | .MoveLeftWhitespaceBoundary
-        | .MoveLeftWhitespaceOrTokenBoundary
-        | .MoveLineDown
-        | .MoveLineUp
-        | .MoveRightAlphaNumericBoundary
-        | .MoveRightAlphaNumericOrCamelBoundary
-        | .MoveRightTokenBoundary
-        | .MoveRightWhitespaceBoundary
-        | .MoveRightWhitespaceOrTokenBoundary
-        | .MoveDownToBlankLine
-        | .MoveDownToBlankLineEnd
-        | .MoveDownToBlankLineSkipWhitespace
-        | .MoveUpToBlankLine
-        | .MoveUpToBlankLineEnd
-        | .MoveUpToBlankLineSkipWhitespace
-        | .OpenAllCode
-        | .OpenAllCodeRecursive
-        | .OpenFileInQuotes
-        | .OpenLongBraces
-        | .OpenLongBracesBreak
-        | .OpenLongBracesSemicolon
-        | .OpenMatchingFileCpp
-        | .PlaceInScope
-        | .SelectNextScopeAbsolute
-        | .SelectNextScopeAfterCurrent
-        | .SelectPrevScopeAbsolute
-        | .SelectPrevTopMostScope
-        | .SelectSurroundingScope
-        | .SelectSurroundingScopeMaximal
-        | .SnipeBackwardWhitespaceOrTokenBoundary
-        | .SnipeForwardWhitespaceOrTokenBoundary
-        | .ToLowercase
-        | .ToUppercase
-        | .UncommentLine
-        | .WriteBlock
-        | .WriteHack
-        | .WriteNote
-        | .WriteTextAndAutoIndent
-        | .WriteTextInput
-        | .WriteTodo
-        | .WriteZeroStruct => tui.Action.None,
+        // --- clipboard (state-level; no system clipboard service yet) ---------
+        .ClearClipboard => {
+            let _ = clear_clipboard(mut s)
+            tui.Action.Redraw
+        }
+        .Copy => {
+            if copy_active(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .Paste => {
+            if paste_apply(mut s, 0u64, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .PasteAndIndent => {
+            if paste_apply(mut s, 0u64, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .PasteNext => {
+            if paste_apply(mut s, 1u64, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .PasteNextAndIndent => {
+            if paste_apply(mut s, 1u64, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .MultiPaste => {
+            if paste_apply(mut s, 2u64, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .MultiPasteInteractive => {
+            clipboard_sync(mut s)
+            if start_multi_paste(mut s, 1u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .MultiPasteInteractiveQuick => {
+            clipboard_sync(mut s)
+            if s.clipboard_history.len() == 0u64 {
+                tui.Action.None
+            } else {
+                open_prompt(mut s, fiveed.app.prompt.PromptKind.MultiPasteCount, "How many slots to paste")
+            }
+        }
 
-        // --- deferred: jumps and code index (M6.3/M6.5) ----------------------
-        .GotoFirstJump
-        | .GotoFirstJumpSamePanelSticky
-        | .GotoJumpAtCursor
-        | .GotoJumpAtCursorSamePanel
-        | .GotoNextJump
-        | .GotoNextJumpNoSkips
-        | .GotoPrevJump
-        | .GotoPrevJumpNoSkips
-        | .IfReadOnlyGotoPosition
-        | .IfReadOnlyGotoPositionSamePanel
-        | .JumpToDefinition
-        | .JumpToDefinitionAtCursor
-        | .JumpToLastPoint => tui.Action.None,
+        // --- code-aware editing ---------------------------------------------
+        .AutoIndentLineAtCursor => {
+            if auto_indent(mut s, 0u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .AutoIndentRange => {
+            if auto_indent(mut s, 1u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .AutoIndentWholeFile => {
+            if auto_indent(mut s, 2u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .CommentLine => {
+            if comment_lines(mut s, 0u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .UncommentLine => {
+            if comment_lines(mut s, 1u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .CommentLineToggle => {
+            if comment_lines(mut s, 2u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .CleanTrailingWhitespace => {
+            if clean_trailing(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .CleanAllLines => {
+            if clean_trailing(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .MoveLineUp => {
+            if move_line(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .MoveLineDown => {
+            if move_line(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ToUppercase => {
+            if change_case(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .ToLowercase => {
+            if change_case(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .OpenLongBraces => {
+            if open_long_braces(mut s, "}") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .OpenLongBracesBreak => {
+            if open_long_braces(mut s, "}break;") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .OpenLongBracesSemicolon => {
+            if open_long_braces(mut s, "};") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .If0Off => {
+            if enclose_lines(mut s, "#if 0", "#endif") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .WriteBlock => {
+            if enclose_lines(mut s, "/* ", " */") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .WriteNote => {
+            if write_tag(mut s, "NOTE") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .WriteTodo => {
+            if write_tag(mut s, "TODO") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .WriteHack => {
+            if write_tag(mut s, "HACK") { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .WriteZeroStruct => {
+            if insert_text(mut s, std.bytes.of_str(" = {};")) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        // The reference rev (`command.rs`) gives these two the default
+        // `CommandSpec`: no action (the 4coder text-input dispatch is not
+        // modelled yet). Kept as explicit no-ops for the parity audit.
+        .WriteTextInput | .WriteTextAndAutoIndent => tui.Action.None,
+        .MoveLeftAlphaNumericBoundary => {
+            let _ = boundary_move(mut s, false, 0u64, false)
+            tui.Action.Redraw
+        }
+        .MoveLeftAlphaNumericOrCamelBoundary => {
+            let _ = boundary_move(mut s, false, 0u64, true)
+            tui.Action.Redraw
+        }
+        .MoveLeftWhitespaceBoundary => {
+            let _ = boundary_move(mut s, false, 1u64, false)
+            tui.Action.Redraw
+        }
+        .MoveLeftTokenBoundary => {
+            let _ = boundary_move(mut s, false, 2u64, false)
+            tui.Action.Redraw
+        }
+        .MoveLeftWhitespaceOrTokenBoundary => {
+            let _ = boundary_move(mut s, false, 3u64, false)
+            tui.Action.Redraw
+        }
+        .MoveRightAlphaNumericBoundary => {
+            let _ = boundary_move(mut s, true, 0u64, false)
+            tui.Action.Redraw
+        }
+        .MoveRightAlphaNumericOrCamelBoundary => {
+            let _ = boundary_move(mut s, true, 0u64, true)
+            tui.Action.Redraw
+        }
+        .MoveRightWhitespaceBoundary => {
+            let _ = boundary_move(mut s, true, 1u64, false)
+            tui.Action.Redraw
+        }
+        .MoveRightTokenBoundary => {
+            let _ = boundary_move(mut s, true, 2u64, false)
+            tui.Action.Redraw
+        }
+        .MoveRightWhitespaceOrTokenBoundary => {
+            let _ = boundary_move(mut s, true, 3u64, false)
+            tui.Action.Redraw
+        }
+        .BackspaceAlphaNumericBoundary => {
+            if boundary_delete(mut s, 2u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .DeleteAlphaNumericBoundary => {
+            if boundary_delete(mut s, 3u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SnipeBackwardWhitespaceOrTokenBoundary => {
+            if boundary_delete(mut s, 0u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SnipeForwardWhitespaceOrTokenBoundary => {
+            if boundary_delete(mut s, 1u64) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .MoveDownToBlankLine => {
+            let _ = blank_line_move(mut s, true, 0u64)
+            tui.Action.Redraw
+        }
+        .MoveDownToBlankLineEnd => {
+            let _ = blank_line_move(mut s, true, 1u64)
+            tui.Action.Redraw
+        }
+        .MoveDownToBlankLineSkipWhitespace => {
+            let _ = blank_line_move(mut s, true, 2u64)
+            tui.Action.Redraw
+        }
+        .MoveUpToBlankLine => {
+            let _ = blank_line_move(mut s, false, 0u64)
+            tui.Action.Redraw
+        }
+        .MoveUpToBlankLineEnd => {
+            let _ = blank_line_move(mut s, false, 1u64)
+            tui.Action.Redraw
+        }
+        .MoveUpToBlankLineSkipWhitespace => {
+            let _ = blank_line_move(mut s, false, 2u64)
+            tui.Action.Redraw
+        }
 
-        // --- deferred: file I/O commands needing std.sys.Fs (M6.5) -----------
-        .ReloadFromDisk | .Reopen => tui.Action.None,
+        // --- scopes and file-in-quotes (docs/commands.md) ---------------------
+        .CloseAllCode => {
+            if fiveed.app.scopes.close_all_code(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .DeleteCurrentScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.delete(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .OpenAllCode => {
+            fiveed.app.scopes.queue_open_all(mut s, false)
+            tui.Action.Redraw
+        }
+        .OpenAllCodeRecursive => {
+            fiveed.app.scopes.queue_open_all(mut s, true)
+            tui.Action.Redraw
+        }
+        .PlaceInScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.place(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectSurroundingScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.Surrounding) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectSurroundingScopeMaximal => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.SurroundingMaximal) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectNextScopeAbsolute => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.NextAbsolute) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectNextScopeAfterCurrent => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.NextAfterCurrent) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectPrevScopeAbsolute => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.PrevAbsolute) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .SelectPrevTopMostScope => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.scopes.select(mut s, fiveed.app.scopes.Select.PrevTopMost) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        // `open_file_in_quotes` / `open_matching_file_cpp` open in the other
+        // pane (`buffers.rs::related_file`); the reads go through the `Open`
+        // job, so `apply` only queues the spec.
+        .OpenFileInQuotes => {
+            let i = active_ix(s)
+            match fiveed.app.jumps.quoted_path(s, i) {
+                .Some(path) => {
+                    fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                        paths: fiveed.app.jumps.one(path),
+                        pane: fiveed.app.jumps.OPEN_OTHER,
+                        line: 0u64,
+                        column: 0u64,
+                        jump: false,
+                        on_fail: "File not found".clone(),
+                    })
+                    tui.Action.Redraw
+                }
+                .None => {
+                    fiveed.app.state.State.note(mut s, "Place the cursor inside a quoted filename")
+                    tui.Action.None
+                }
+            }
+        }
+        .OpenMatchingFileCpp => {
+            let i = active_ix(s)
+            match s.panels[i].doc.path() {
+                .Some(path) => {
+                    let candidates = fiveed.app.jumps.cpp_candidates(path.clone())
+                    if candidates.len() == 0u64 {
+                        fiveed.app.state.State.note(mut s, "No matching source or header")
+                        tui.Action.None
+                    } else {
+                        fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                            paths: candidates,
+                            pane: fiveed.app.jumps.OPEN_OTHER,
+                            line: 0u64,
+                            column: 0u64,
+                            jump: false,
+                            on_fail: "No matching source or header".clone(),
+                        })
+                        tui.Action.Redraw
+                    }
+                }
+                .None => {
+                    fiveed.app.state.State.note(mut s, "No matching source or header")
+                    tui.Action.None
+                }
+            }
+        }
 
-        // --- deferred: EOL conversion (fiveed.core.endings; M6.5 wiring) -----
-        .SetEolModeFromContents
-        | .SetEolModeToBinary
-        | .SetEolModeToCrlf
-        | .SetEolModeToLf => tui.Action.None,
+        // --- jumps and code index (docs/buffers-and-jumps.md) ----------------
+        .GotoFirstJump => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.First) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoFirstJumpSamePanelSticky => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.FirstSticky) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoNextJump => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.Next) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoNextJumpNoSkips => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.NextAll) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoPrevJump => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.Prev) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoPrevJumpNoSkips => {
+            if fiveed.app.jumps.next_jump(mut s, fiveed.app.jumps.JumpMode.PrevAll) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoJumpAtCursor => {
+            if fiveed.app.jumps.jump_at_cursor(mut s, false) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .GotoJumpAtCursorSamePanel => {
+            if fiveed.app.jumps.jump_at_cursor(mut s, true) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        // No pane is read-only in the Blood shell (the jump list is the build
+        // panel, where `Enter` is `build_panel.handle_key`), so Return inserts
+        // a newline as in the reference's `editing_command`
+        // (`editing.rs`: writable buffer -> `newline()`).
+        .IfReadOnlyGotoPosition => {
+            if insert_newline(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .IfReadOnlyGotoPositionSamePanel => {
+            if insert_newline(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .JumpToDefinition => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.definition_lister(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .JumpToDefinitionAtCursor => {
+            fiveed.app.jumps.want_index(mut s)
+            if fiveed.app.jumps.definition_at_cursor(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+        .JumpToLastPoint => {
+            if fiveed.app.jumps.pop_jump(mut s) { tui.Action.Redraw } else { tui.Action.None }
+        }
+
+        // --- reload / reopen: queue a forced disk read (app/jobs) ------------
+        .ReloadFromDisk => {
+            let i = active_ix(s)
+            match s.panels[i].doc.path() {
+                .Some(_) => {
+                    s.pending.push(fiveed.app.state.Msg.ReloadFromDisk)
+                    tui.Action.Redraw
+                }
+                .None => tui.Action.None,
+            }
+        }
+        .Reopen => {
+            let i = active_ix(s)
+            match s.panels[i].doc.path() {
+                .Some(_) => {
+                    s.pending.push(fiveed.app.state.Msg.Reopen)
+                    tui.Action.Redraw
+                }
+                .None => tui.Action.None,
+            }
+        }
+
+        // --- EOL conversion (applied to the buffer on save) ------------------
+        .SetEolModeFromContents => {
+            let i = active_ix(s)
+            let mode = fiveed.core.endings.detect_endings(s.panels[i].doc.buffer)
+            let id = s.panels[i].id
+            fiveed.app.state.State.set_eol_mode(mut s, id, mode)
+            let label = match mode {
+                .Crlf => "Convert to CRLF on save",
+                .Binary => "Binary mode, keep original line endings",
+                .Lf => "Convert to LF on save",
+            }
+            fiveed.app.state.State.note(mut s, label)
+            tui.Action.Redraw
+        }
+        .SetEolModeToBinary => {
+            let i = active_ix(s)
+            let id = s.panels[i].id
+            fiveed.app.state.State.set_eol_mode(mut s, id, fiveed.core.endings.Endings.Binary)
+            fiveed.app.state.State.note(mut s, "Binary mode, keep original line endings")
+            tui.Action.Redraw
+        }
+        .SetEolModeToCrlf => {
+            let i = active_ix(s)
+            let id = s.panels[i].id
+            fiveed.app.state.State.set_eol_mode(mut s, id, fiveed.core.endings.Endings.Crlf)
+            fiveed.app.state.State.note(mut s, "Convert to CRLF on save")
+            tui.Action.Redraw
+        }
+        .SetEolModeToLf => {
+            let i = active_ix(s)
+            let id = s.panels[i].id
+            fiveed.app.state.State.set_eol_mode(mut s, id, fiveed.core.endings.Endings.Lf)
+            fiveed.app.state.State.note(mut s, "Convert to LF on save")
+            tui.Action.Redraw
+        }
     }
 }
 
 /// Top-level key handler for events that no widget consumed.
+///
+/// While a keyboard macro is recording, each key that resolves to a command
+/// (other than the macro commands themselves) appends that command's config
+/// name to `s.keyboard` (`*keyboard*`), one command per line; replay feeds
+/// those names back through `apply`.
 pub fn on_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    (on_key_matched(mut s, ev)).1
+}
+
+/// Like `on_key`, also reporting whether the key resolved to a command.
+///
+/// The agent pane routes `keys_agent` first: a chord bound there belongs to
+/// 5ed even when its command is a no-op (it must not reach the program).
+pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (bool, tui.Action) {
+    // An interactive multi-paste owns the keyboard until Return/Escape.
+    if s.multi_paste is .Some(_) {
+        let pair = multi_paste_key(mut s, ev)
+        let action = if pair.1 { tui.Action.Redraw } else { tui.Action.None }
+        return (pair.0, action)
+    }
     match key_name_for(s, ev) {
         .Some(pair) => {
             let name = pair.0
             let mods = pair.1
             match route(s, name, mods) {
-                .Some(cmd) => apply(mut s, cmd),
-                .None => tui.Action.None,
+                .Some(cmd) => {
+                    if s.macro_recording && !is_macro_command(cmd) {
+                        s.keyboard.push(name_of(cmd))
+                    }
+                    s.last_key = name.clone()
+                    (true, apply(mut s, cmd))
+                }
+                .None => (false, tui.Action.None),
             }
         }
-        .None => tui.Action.None,
+        .None => (false, tui.Action.None),
     }
 }

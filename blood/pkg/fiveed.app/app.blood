@@ -26,6 +26,7 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
                     s.active = i
                     s.focus = fiveed.app.state.Focus.Editor
                     s.overlay = Option.None
+                    fiveed.app.agent_panel.note_editor_used(mut s.agents, id)
                     return tui.Action.Redraw
                 }
             }
@@ -46,9 +47,82 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
             s.focus = fiveed.app.state.Focus.Editor
             tui.Action.Redraw
         }
+        .ListerPick(target) => {
+            if !s.listers.open {
+                return tui.Action.None
+            }
+            let kind = s.listers.kind
+            fiveed.app.listers.ListerState.close(mut s.listers)
+            s.focus = fiveed.app.state.Focus.Editor
+            match kind {
+                .Snippets => {
+                    let _ = fiveed.app.keys.expand_snippet(mut s, target)
+                    tui.Action.Redraw
+                }
+                .Commands => {
+                    let n = fiveed.config.commands.COMMANDS.len()
+                    if target < n {
+                        let act = fiveed.app.keys.apply(
+                            mut s,
+                            fiveed.config.commands.COMMANDS[target].id,
+                        )
+                        if act is .Quit { tui.Action.Quit } else { tui.Action.Redraw }
+                    } else {
+                        tui.Action.Redraw
+                    }
+                }
+                .Buffers => {
+                    let n = s.panels.len()
+                    for i in 0..n {
+                        if s.panels[i].id == target {
+                            s.active = i
+                            fiveed.app.agent_panel.note_editor_used(mut s.agents, target)
+                        }
+                    }
+                    tui.Action.Redraw
+                }
+                .Agents => {
+                    // The lister's target is an index into `agents.configured`,
+                    // not into the open panes: open (or focus) that agent's pane.
+                    match s.agents.configured.get_view(target) {
+                        .Some(agent) => {
+                            let name = agent.name.clone()
+                            match fiveed.app.agent_panel.AgentPanelState.open_pane(mut s.agents, name) {
+                                .Some(_) => {
+                                    s.overlay = Option.Some(fiveed.app.state.Panel.Agent)
+                                    s.focus = fiveed.app.state.Focus.Agent
+                                }
+                                .None => {
+                                    fiveed.app.state.State.note(mut s, "No free agent pane (limit 8)")
+                                }
+                            }
+                        }
+                        .None => {
+                            fiveed.app.state.State.note(mut s, "No agent configured")
+                        }
+                    }
+                    tui.Action.Redraw
+                }
+                .Jumps => {
+                    // The jump list / code index lister: `target` is the hit
+                    // index in `State.jump_list` (`jumps.follow`).
+                    let _ = fiveed.app.jumps.pick_lister(mut s, target)
+                    tui.Action.Redraw
+                }
+                .ProjectCommands => {
+                    let _ = fiveed.app.keys.pick_project_command(mut s, target)
+                    tui.Action.Redraw
+                }
+                .Files => {
+                    let _ = fiveed.app.keys.pick_file(mut s, target)
+                    tui.Action.Redraw
+                }
+                _ => tui.Action.Redraw,
+            }
+        }
         .PromptCancel => {
             fiveed.app.prompt.PromptState.close(mut s.prompt)
-            s.focus = fiveed.app.state.Focus.Editor
+            fiveed.app.git_panel.cancel_prompt(mut s)
             tui.Action.Redraw
         }
         .ToastDismiss => {
@@ -89,12 +163,21 @@ pub fn on_msg(mut s: fiveed.app.state.State, msg: fiveed.app.state.Msg) -> tui.A
 }
 
 /// `tui.run` event callback: keys, mouse, paste and resize.
+///
+/// Agent-pane input cannot reach the live `Session` from here (callbacks are
+/// plain closures with no services), so it is queued in `s.agent_input` and
+/// flushed by `flush_agent_input` inside the draw closure.
 pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) -> tui.Action {
     match ev {
         .Key { .. } => match s.focus {
             .Git => fiveed.app.git_panel.handle_key(mut s, ev),
             .Build => fiveed.app.build_panel.handle_key(mut s, ev),
-            .Agent => fiveed.app.agent_panel.handle_key(mut s, ev),
+            .Agent => agent_key(mut s, ev),
+            .Editor => {
+                note_editor_active(mut s)
+                let _ = fiveed.app.agent_panel.note_editor_input(mut s)
+                fiveed.app.keys.on_key(mut s, ev)
+            }
             _ => fiveed.app.keys.on_key(mut s, ev),
         },
         .Mouse { kind, button, col, row, mods } => {
@@ -106,13 +189,28 @@ pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) 
                     .Some(.Agent) => fiveed.app.state.Focus.Agent,
                     _ => fiveed.app.state.Focus.Editor,
                 }
-                let _ = (col, row)
                 if s.focus != want {
                     s.focus = want
+                    if want is .Editor {
+                        note_editor_active(mut s)
+                        let _ = fiveed.app.agent_panel.note_editor_input(mut s)
+                    }
                     return tui.Action.Redraw
                 }
-                tui.Action.None
-            } else if kind == terminal.MOUSE_SCROLL_UP {
+                if want is .Editor {
+                    note_editor_active(mut s)
+                    let _ = fiveed.app.agent_panel.note_editor_input(mut s)
+                    return tui.Action.Redraw
+                }
+                if want is .Agent {
+                    return agent_mouse(mut s, ev, col, row)
+                }
+                return tui.Action.None
+            }
+            if s.focus is .Agent && s.agents.open {
+                return agent_mouse(mut s, ev, col, row)
+            }
+            if kind == terminal.MOUSE_SCROLL_UP {
                 scroll(mut s, false)
             } else if kind == terminal.MOUSE_SCROLL_DOWN {
                 scroll(mut s, true)
@@ -120,10 +218,124 @@ pub fn on_event(mut s: fiveed.app.state.State, ev: terminal.Event, bytes: [u8]) 
                 tui.Action.None
             }
         }
-        .Paste { span } => paste(mut s, bytes, span.off.to_u64(), span.len.to_u64()),
+        .Paste { span } => {
+            if s.focus is .Agent {
+                agent_paste(mut s, bytes, span.off.to_u64(), span.len.to_u64())
+            } else {
+                if s.focus is .Editor {
+                    note_editor_active(mut s)
+                    let _ = fiveed.app.agent_panel.note_editor_input(mut s)
+                }
+                paste(mut s, bytes, span.off.to_u64(), span.len.to_u64())
+            }
+        }
         .Resize { .. } => tui.Action.Redraw,
         _ => tui.Action.None,
     }
+}
+
+/// Record the active editor as the last one the user used (follow mode moves
+/// there first).
+priv fn note_editor_active(mut s: fiveed.app.state.State) {
+    let i = fiveed.app.state.State.active_index(s)
+    if i < s.panels.len() {
+        let id = s.panels[i].id
+        fiveed.app.agent_panel.note_editor_used(mut s.agents, id)
+    }
+}
+
+/// Route a key in an agent pane: `keys_agent` chords first, then the pane's
+/// own keys (scroll pages, restart on Enter, end scroll on typing), then the
+/// program through `s.agent_input`.
+priv fn agent_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
+    let (matched, act) = fiveed.app.keys.on_key_matched(mut s, ev)
+    if matched {
+        return act
+    }
+    let local = fiveed.app.agent_panel.handle_key(mut s, ev)
+    if local is .Redraw {
+        return local
+    }
+    if !s.agents.open {
+        return tui.Action.None
+    }
+    match s.agents.active {
+        .Some(ix) => {
+            if ix >= s.agents.panes.len() {
+                return tui.Action.None
+            }
+        }
+        .None => return tui.Action.None,
+    }
+    match ev {
+        .Key { code, mods, kind, key, us_key } => {
+            s.agent_input.push(fiveed.app.state.AgentInput.Key { code, mods, kind, key, us_key })
+            tui.Action.Redraw
+        }
+        _ => tui.Action.None,
+    }
+}
+
+/// Queue a mouse event for the agent pane; `col`/`row` are screen cells and
+/// the pane body starts one column in and two rows down (title + divider).
+priv fn agent_mouse(mut s: fiveed.app.state.State, ev: terminal.Event, col: u32, row: u32) -> tui.Action {
+    if !s.agents.open {
+        return tui.Action.None
+    }
+    match s.agents.active {
+        .Some(ix) => {
+            if ix >= s.agents.panes.len() {
+                return tui.Action.None
+            }
+        }
+        .None => return tui.Action.None,
+    }
+    let col_local: i64 = if col >= 1u32 { col.to_i64() - 1i64 } else { -1i64 }
+    let row_local: i64 = if row >= 2u32 { row.to_i64() - 2i64 } else { -1i64 }
+    match ev {
+        .Mouse { kind, button, col: c, row: r, mods } => {
+            s.agent_input.push(fiveed.app.state.AgentInput.Mouse {
+                kind,
+                button,
+                col: c,
+                row: r,
+                mods,
+                sub_x: 128u8,
+                sub_y: 128u8,
+                col_local,
+                row_local,
+            })
+            tui.Action.Redraw
+        }
+        _ => tui.Action.None,
+    }
+}
+
+/// Queue pasted text for the agent pane's program.
+priv fn agent_paste(mut s: fiveed.app.state.State, bytes: [u8], off: u64, len: u64) -> tui.Action {
+    if off > bytes.len() || len > bytes.len() - off || len == 0u64 {
+        return tui.Action.None
+    }
+    if !s.agents.open {
+        return tui.Action.None
+    }
+    match s.agents.active {
+        .Some(ix) => {
+            if ix >= s.agents.panes.len() {
+                return tui.Action.None
+            }
+        }
+        .None => return tui.Action.None,
+    }
+    let out = std.bytes.Bytes.new()
+    let k = off
+    while k < off + len {
+        std.bytes.Bytes.push_byte(mut out, bytes[k])
+        k = k + 1u64
+    }
+    let text = std.bytes.Bytes.into_str_lossy(move out)
+    s.agent_input.push(fiveed.app.state.AgentInput.Paste(text))
+    tui.Action.Redraw
 }
 
 priv fn scroll(mut s: fiveed.app.state.State, down: bool) -> tui.Action {
@@ -202,6 +414,175 @@ priv fn paste(mut s: fiveed.app.state.State, bytes: [u8], off: u64, len: u64) ->
     tui.Action.Redraw
 }
 
+/// Size the active agent pane from the frame so its program is spawned (and
+/// resized) to the cells the panel actually draws it in.
+pub fn fit_agent_pane(mut s: fiveed.app.state.State, cols: u64, rows: u64) {
+    let is_agent = match s.overlay {
+        .Some(p) => p is .Agent,
+        .None => false,
+    }
+    if !is_agent {
+        return
+    }
+    let ix = match s.agents.active {
+        .Some(i) => i,
+        .None => return,
+    }
+    if ix >= s.agents.panes.len() {
+        return
+    }
+    // Frame rows: panel box (frame - message - status) minus title+divider
+    // minus the pane's own status line; columns: padding x1 on both sides.
+    let pane_rows: u64 = if rows > 5u64 { rows - 5u64 } else { 2u64 }
+    let pane_cols: u64 = if cols > 2u64 { cols - 2u64 } else { 2u64 }
+    let r: u16 = if pane_rows > 65535u64 { 65535u16 } else { pane_rows.to_u16() }
+    let c: u16 = if pane_cols > 65535u64 { 65535u16 } else { pane_cols.to_u16() }
+    fiveed.app.agent_panel.AgentPanelState.resize_pane(mut s.agents, ix, r, c)
+}
+
+/// Flush input queued by `on_event` into the live `Session`.
+pub fn flush_agent_input(mut sess: fiveed.app.session.Session, mut s: fiveed.app.state.State) -> bool needs {
+    pty.PtySys, std.os.Libc,
+} {
+    let any = false
+    loop {
+        if s.agent_input.len() == 0u64 {
+            break
+        }
+        let item: Option<fiveed.app.state.AgentInput> = try {
+            Option.Some(s.agent_input.remove(0u64)?)
+        } catch {
+            std.NotFound { .. } => Option.None,
+        }
+        match move item {
+            .Some(input) => {
+                if apply_agent_input(mut sess, mut s, move input) {
+                    any = true
+                }
+            }
+            .None => break,
+        }
+    }
+    any
+}
+
+priv fn apply_agent_input(
+    mut sess: fiveed.app.session.Session,
+    mut s: fiveed.app.state.State,
+    move input: fiveed.app.state.AgentInput,
+) -> bool needs { pty.PtySys, std.os.Libc } {
+    if !s.agents.open {
+        return false
+    }
+    let pane = match s.agents.active {
+        .Some(ix) => {
+            if ix >= s.agents.panes.len() {
+                return false
+            }
+            ix
+        }
+        .None => return false,
+    }
+    match move input {
+        .Key { code, mods, kind, key, us_key } => fiveed.app.session.Session.forward_key(
+            mut sess,
+            mut s,
+            pane,
+            terminal.Event.Key { code, mods, kind, key, us_key },
+        ),
+        .Paste(text) => fiveed.app.session.Session.forward_paste(mut sess, mut s, pane, text),
+        .Mouse { kind, button, col, row, mods, sub_x, sub_y, col_local, row_local } => {
+            fiveed.app.session.Session.mouse_event(
+                mut sess,
+                mut s,
+                pane,
+                terminal.Event.Mouse { kind, button, col, row, mods, sub_x, sub_y },
+                col_local,
+                row_local,
+                s.agents.clock_ns,
+            )
+        }
+        .Copy => copy_agent_selection(sess, mut s, pane),
+    }
+}
+
+priv fn copy_agent_selection(sess: fiveed.app.session.Session, mut s: fiveed.app.state.State, pane: u64) -> bool {
+    match fiveed.app.session.Session.copy_selection(sess, s, pane) {
+        .Some(text) => {
+            if text.len() > 0u64 {
+                let n = text.len()
+                s.clipboard = text
+                fiveed.app.state.State.note(mut s, "Copied ${n} chars")
+                true
+            } else {
+                fiveed.app.state.State.note(mut s, "Nothing to copy")
+                false
+            }
+        }
+        .None => {
+            // No selection: copy the text of the visible screen.
+            let text: str = ""
+            let n = s.agents.panes[pane].lines.len()
+            let k = 0
+            while k < n {
+                text = "${text}${s.agents.panes[pane].lines[k]}\n"
+                k = k + 1u64
+            }
+            if text.len() > 0u64 {
+                s.clipboard = text
+                fiveed.app.state.State.note(mut s, "Copied screen")
+                true
+            } else {
+                fiveed.app.state.State.note(mut s, "Nothing to copy")
+                false
+            }
+        }
+    }
+}
+
+/// One turn of the live agent session: tick follow animation, sync terminals
+/// (spawn/stop panes), poll the touched-file watcher, flush queued input and
+/// poll program output without blocking. Returns whether anything changed.
+pub fn run_step(
+    mut sess: fiveed.app.session.Session,
+    mut s: fiveed.app.state.State,
+    now_ns: u64,
+) -> bool needs {
+    pty.PtySys, std.sys.Fs, std.os.Libc, std.sys.Threads, terminal.TermWakeSys, std.sys.Clock,
+} {
+    let changed = fiveed.app.agent_panel.tick(mut s, now_ns)
+    fiveed.app.session.Session.sync(mut sess, mut s)
+    if fiveed.app.session.Session.poll_touched(mut sess, mut s, now_ns) {
+        changed = true
+    }
+    if flush_agent_input(mut sess, mut s) {
+        changed = true
+    }
+    if fiveed.app.session.Session.poll(mut sess, mut s, 0u64) {
+        changed = true
+    }
+    changed
+}
+
+/// Next instant the loop has work: min of the follow animation deadline and
+/// the touched-file watcher deadline (0 when neither is armed).
+pub fn poll_deadline(s: fiveed.app.state.State, sess: fiveed.app.session.Session, now_ns: u64) -> u64 {
+    let a: u64 = match fiveed.app.agent_panel.next_deadline(s, now_ns) {
+        .Some(d) => d,
+        .None => 0u64,
+    }
+    let b: u64 = fiveed.app.session.Session.touched_deadline(sess)
+    if a == 0u64 {
+        b
+    } else if b == 0u64 {
+        a
+    } else if a < b {
+        a
+    } else {
+        b
+    }
+}
+
 /// Load config.5ed, bindings and project.5ed into a fresh shell; load errors
 /// go to the message line (`*messages*`).
 pub fn load_state() -> fiveed.app.state.State needs {
@@ -226,7 +607,8 @@ pub fn load_state() -> fiveed.app.state.State needs {
     }
     match (try fiveed.project.project.Project.load(cwd, s.config)) {
         .Ok(project) => {
-            let path = fiveed.project.project.Project.path(project)
+            let path = fiveed.project.project.Project.path(project.clone())
+            s.project = Option.Some(project)
             match (try std.path.parent(path)) {
                 .Ok(root) => s.root = root,
                 .Err(_) => (),
@@ -255,7 +637,7 @@ pub fn run(
     terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
     std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.mem.Arena,
     fiveed.project.project.TrustSys, fiveed.proc.ProcSys, std.tasks.Tasks,
-    terminal.TermWakeSys,
+    terminal.TermWakeSys, pty.PtySys, std.sys.Threads,
 } {
     let workers = std.tasks.Tasks.width() > 1u64
     let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
@@ -273,6 +655,10 @@ pub fn run(
         move inbox_sink,
     )
     let ticker = fiveed.app.jobs.Ticker.new(move disk_sink)
+    // Live agent terminals live outside `State` (owned, Storable data) in the
+    // run loop's linear Session; it is only ever touched inside `run`.
+    let sess = fiveed.app.session.Session.new(state.root.clone())
+    fiveed.app.session.Session.set_waker(mut sess, waker)
     let status = scope {
         let rs1 = std.sync.Sink.share(jobs.result_sink)
         let is1 = std.sync.Sink.share(jobs.inbox)
@@ -280,6 +666,7 @@ pub fn run(
         let is2 = std.sync.Sink.share(jobs.inbox)
         let rsd = std.sync.Sink.share(jobs.result_sink)
         let isd = std.sync.Sink.share(jobs.inbox)
+        let ev_inbox = std.sync.Sink.share(jobs.inbox)
         let t1 = fork { fiveed.app.jobs.worker_loop(requests, rs1, is1, waker) }
         let t2 = fork { fiveed.app.jobs.worker_loop(requests, rs2, is2, waker) }
         let td = fork { fiveed.app.jobs.disk_loop(disk_req, rsd, isd, waker) }
@@ -290,11 +677,23 @@ pub fn run(
             wake,
             inbox,
             { mut s, mut v => {
+                fiveed.app.fit_agent_pane(mut s, v.width().to_u64(), v.height().to_u64())
+                let now_ns: u64 = std.perf.now_ns()
+                let _ = fiveed.app.run_step(mut sess, mut s, now_ns)
                 let _ = ticker.tick(s)
                 fiveed.app.draw_frame(mut s, mut v)
             } },
             { mut s, move msg => handle_msg(mut s, mut jobs, msg) },
-            { mut s, ev, bytes => fiveed.app.on_event(mut s, ev, bytes) },
+            { mut s, ev, bytes => {
+                let act = fiveed.app.on_event(mut s, ev, bytes)
+                // A key binding can queue work in `s.pending` (project_reprint,
+                // execute_previous_cli); post a no-op so the loop runs
+                // `handle_msg` and submits the job.
+                if s.pending.len() > 0u64 {
+                    let _ = std.sync.Sink.try_send(ev_inbox, fiveed.app.state.Msg.Noop)
+                }
+                act
+            } },
         )
         std.sync.Channel.close(requests)
         std.sync.Channel.close(disk_req)
@@ -307,8 +706,10 @@ pub fn run(
         std.sync.Sink.release(move is2)
         std.sync.Sink.release(move rsd)
         std.sync.Sink.release(move isd)
+        std.sync.Sink.release(move ev_inbox)
         st
     }
+    fiveed.app.session.Session.close(move sess)
     fiveed.app.jobs.Ticker.close(move ticker)
     fiveed.app.jobs.Jobs.close(move jobs)
     std.sync.Channel.release(move requests)
@@ -322,7 +723,7 @@ pub fn handle_msg(
     mut jobs: fiveed.app.jobs.Jobs,
     move msg: fiveed.app.state.Msg,
 ) -> tui.Action {
-    match msg {
+    let action: tui.Action = match msg {
         .JobReady(slot) => {
             let a = fiveed.app.jobs.on_ready(mut s, mut jobs, slot)
             match a {
@@ -333,7 +734,9 @@ pub fn handle_msg(
         .GitRefresh => {
             let _ = fiveed.app.on_msg(mut s, msg)
             let root = s.root.clone()
-            let _ = fiveed.app.jobs.submit_git(mut s, mut jobs, root, 100u64, false)
+            let count = fiveed.app.jobs.git_commit_count(s.config.clone())
+            let graph = fiveed.app.jobs.git_graph(s.config.clone())
+            let _ = fiveed.app.jobs.submit_git(mut s, mut jobs, root, count, graph)
             tui.Action.Redraw
         }
         .BuildRefresh => {
@@ -343,6 +746,43 @@ pub fn handle_msg(
             tui.Action.Redraw
         }
         .PromptSubmit => {
+            // The shared `Confirm` dialog answers two flows of this stream:
+            // `default_try_exit` (quit anyway) and project command approval
+            // (`build.rs::approve_project`).
+            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Confirm {
+                if s.exit_confirm {
+                    s.exit_confirm = false
+                    fiveed.app.prompt.PromptState.close(mut s.prompt)
+                    s.focus = fiveed.app.state.Focus.Editor
+                    s.quit = true
+                    return tui.Action.Quit
+                }
+                if s.project_confirm is .Some(_) {
+                    let name: str = match s.project_confirm {
+                        .Some(n) => n.clone(),
+                        .None => "".clone(),
+                    }
+                    s.project_confirm = Option.None
+                    fiveed.app.prompt.PromptState.close(mut s.prompt)
+                    s.focus = fiveed.app.state.Focus.Editor
+                    match s.project {
+                        .Some(p) => {
+                            let next = p.clone()
+                            fiveed.project.project.Project.approve(mut next)
+                            s.project = Option.Some(next)
+                            s.project_command = Option.Some(name)
+                            s.pending.push(fiveed.app.state.Msg.ProjectCommand)
+                        }
+                        .None => (),
+                    }
+                    let _ = drain_pending(mut s, mut jobs)
+                    return tui.Action.Redraw
+                }
+            }
+            if fiveed.app.git_panel.submit_prompt(mut s) {
+                let _ = drain_pending(mut s, mut jobs)
+                return tui.Action.Redraw
+            }
             if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.Search {
                 let query = fiveed.app.prompt.PromptState.text(s.prompt)
                 fiveed.app.prompt.PromptState.close(mut s.prompt)
@@ -352,8 +792,193 @@ pub fn handle_msg(
                 }
                 return tui.Action.Redraw
             }
+            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.ExecuteCli {
+                let out = fiveed.app.prompt.PromptState.text(s.prompt)
+                let command = fiveed.app.prompt.PromptState.second_text(s.prompt)
+                fiveed.app.prompt.PromptState.close(mut s.prompt)
+                s.focus = fiveed.app.state.Focus.Editor
+                if command.len() > 0u64 {
+                    let name = if out.len() > 0u64 { out.clone() } else { "*dump*".clone() }
+                    s.last_cli = Option.Some(fiveed.app.state.CliSpec {
+                        out: name.clone(),
+                        command: command.clone(),
+                    })
+                    let _ = fiveed.app.jobs.submit_cli(mut s, mut jobs, name, command)
+                } else {
+                    fiveed.app.state.State.note(mut s, "No command")
+                }
+                return tui.Action.Redraw
+            }
+            if s.prompt.open && s.prompt.kind == fiveed.app.prompt.PromptKind.MultiPasteCount {
+                let raw = fiveed.app.prompt.PromptState.text(s.prompt)
+                fiveed.app.prompt.PromptState.close(mut s.prompt)
+                s.focus = fiveed.app.state.Focus.Editor
+                let count: u64 = try {
+                    std.text.parse_u64(std.text.trim(raw))?
+                } catch {
+                    _ => 0u64,
+                }
+                let _ = fiveed.app.keys.start_multi_paste(mut s, count)
+                return tui.Action.Redraw
+            }
+            fiveed.app.on_msg(mut s, msg)
+        }
+        .ProjectReprint => {
+            let _ = fiveed.app.on_msg(mut s, msg)
+            let _ = fiveed.app.jobs.submit_reprint(mut s, mut jobs)
+            tui.Action.Redraw
+        }
+        .ExecutePreviousCli => {
+            let _ = fiveed.app.on_msg(mut s, msg)
+            let _ = submit_previous_cli(mut s, mut jobs)
+            tui.Action.Redraw
+        }
+        .PromptCancel => {
+            s.exit_confirm = false
+            s.project_confirm = Option.None
             fiveed.app.on_msg(mut s, msg)
         }
         _ => fiveed.app.on_msg(mut s, msg),
+    }
+    // `apply` has no capabilities, so commands that need a job (picked from
+    // the command lister inside `on_msg`) queue the work in `s.pending`; run
+    // it now that `jobs` is in hand.
+    if drain_pending(mut s, mut jobs) {
+        return tui.Action.Redraw
+    }
+    action
+}
+
+/// Re-submit the last `execute_any_cli` buffer name and command.
+priv fn submit_previous_cli(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+) -> Option<u64> {
+    match s.last_cli {
+        .Some(spec) => {
+            let out = spec.out.clone()
+            let command = spec.command.clone()
+            fiveed.app.jobs.submit_cli(mut s, mut jobs, out, command)
+        }
+        .None => Option.None,
+    }
+}
+
+priv fn run_queued(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+    queued: fiveed.app.state.Msg,
+) -> bool {
+    match queued {
+        .ProjectReprint => match (fiveed.app.jobs.submit_reprint(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .ExecutePreviousCli => match (submit_previous_cli(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .GitRun => {
+            let action_opt = s.git.pending.clone()
+            s.git.pending = Option.None
+            match action_opt {
+                .Some(action) => match (fiveed.app.jobs.submit_git_write(mut s, mut jobs, action)) {
+                    .Some(_) => true,
+                    .None => false,
+                },
+                .None => false,
+            }
+        }
+        .GitLoadMessage => {
+            let commit_opt = s.git.load_message.clone()
+            s.git.load_message = Option.None
+            match commit_opt {
+                .Some(commit) => match (fiveed.app.jobs.submit_git_message(mut s, mut jobs, commit)) {
+                    .Some(_) => true,
+                    .None => false,
+                },
+                .None => false,
+            }
+        }
+        .ReloadFromDisk | .Reopen => match (fiveed.app.jobs.submit_reload(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .OpenRun => match (fiveed.app.jobs.submit_open(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .ProjectLoad => match (fiveed.app.jobs.submit_project_load(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .ProjectCommand => match (fiveed.app.jobs.submit_project_command(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .GoToUserDirectory => match (fiveed.app.jobs.submit_user_dir(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        .OpenAllCode => match (fiveed.app.jobs.submit_open_all(mut s, mut jobs)) {
+            .Some(_) => true,
+            .None => false,
+        },
+        _ => false,
+    }
+}
+
+/// Drain work `apply` queued in `s.pending`; true when a job was submitted.
+priv fn drain_pending(
+    mut s: fiveed.app.state.State,
+    mut jobs: fiveed.app.jobs.Jobs,
+) -> bool {
+    let any = false
+    loop {
+        if s.pending.len() == 0u64 {
+            break
+        }
+        match s.pending.try_remove(0u64) {
+            .Some(queued) => {
+                if run_queued(mut s, mut jobs, queued) {
+                    any = true
+                }
+            }
+            .None => break,
+        }
+    }
+    fiveed.app.ensure_indexes(mut s, mut jobs)
+    any
+}
+
+/// Submit a `Syntax` job for every pane whose buffer revision has no fresh
+/// index in `State.indexes` yet, at most one job per revision in flight. The
+/// code index commands (`jump_to_definition`, the function listers, the scope
+/// scans) read `State.indexes`, so this keeps them current as buffers change.
+pub fn ensure_indexes(mut s: fiveed.app.state.State, mut jobs: fiveed.app.jobs.Jobs) {
+    if !s.index_wanted {
+        return
+    }
+    let n = s.panels.len()
+    for i in 0..n {
+        let pane = s.panels[i].clone()
+        let rev = pane.doc.buffer.revision()
+        if fiveed.app.jumps.fresh_slot(s, pane.id, rev) is .Some(_) {
+            continue
+        }
+        let pending = s.index_pending.len()
+        let busy = false
+        for k in 0..pending {
+            if s.index_pending[k].0 == pane.id && s.index_pending[k].1 == rev {
+                busy = true
+            }
+        }
+        if busy {
+            continue
+        }
+        match (fiveed.app.jobs.submit_syntax(mut s, mut jobs, i)) {
+            .Some(_) => s.index_pending.push((pane.id, rev)),
+            .None => (),
+        }
     }
 }

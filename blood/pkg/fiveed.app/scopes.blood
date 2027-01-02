@@ -1,0 +1,405 @@
+//! Scope selection, scope deletion and `place_in_scope`
+//! (`crates/fiveed-ui/src/code.rs::File::scope` at rev `2a3bf89`).
+namespace fiveed.app.scopes
+
+/// Which brace scope `select_*_scope` picks (`command.rs::ScopeSelect`).
+@derive(Copy, Eq, Show)
+pub enum Select {
+    Surrounding,
+    SurroundingMaximal,
+    NextAbsolute,
+    NextAfterCurrent,
+    PrevAbsolute,
+    PrevTopMost,
+}
+
+/// Brace pairs `(open_at, close_end)` over the pane's non-preprocessor
+/// tokens, sorted by open offset. `None` when the buffer is too large to scan
+/// synchronously (the message is "File is too large to scan scopes; wait for
+/// indexing").
+pub fn pairs(s: fiveed.app.state.State, ix: u64) -> Option<Vec<(u64, u64)>> {
+    let tokens = fiveed.app.jumps.tokens_for(s, ix)
+    if fiveed.app.jumps.tokens_too_many(s, ix, tokens.len()) {
+        return Option.None
+    }
+    let stack = Vec.new<u64>()
+    let out = Vec.new<(u64, u64)>()
+    let n = tokens.len()
+    for i in 0..n {
+        let t = tokens[i]
+        if t.preprocessor() {
+            continue
+        }
+        match t.kind() {
+            .BraceOp => stack.push(t.at()),
+            .BraceCl => {
+                if stack.len() > 0u64 {
+                    let at = stack.len() - 1u64
+                    let start = stack[at]
+                    let _ = try stack.remove(at)
+                    out.push((start, t.end()))
+                }
+            }
+            _ => (),
+        }
+    }
+    sort_pairs(mut out)
+    Option.Some(out)
+}
+
+/// Sort pairs by open offset (insertion sort; the lists are small).
+priv fn sort_pairs(mut v: Vec<(u64, u64)>) {
+    let n = v.len()
+    if n <= 1u64 {
+        return
+    }
+    for i in 1..n {
+        let cur = v[i]
+        let j = i
+        while j > 0u64 && v[j - 1u64].0 > cur.0 {
+            v[j] = v[j - 1u64]
+            j = j - 1u64
+        }
+        v[j] = cur
+    }
+}
+
+/// The pane's selection when it is exactly one brace pair.
+priv fn pair_selection(view: fiveed.core.buffer.View, pairs: Vec<(u64, u64)>) -> Option<(u64, u64)> {
+    match fiveed.core.buffer.View.selection(view) {
+        .Some(sel) => {
+            if sel.0 == sel.1 {
+                return Option.None
+            }
+            let n = pairs.len()
+            for i in 0..n {
+                if pairs[i].0 == sel.0 && pairs[i].1 == sel.1 {
+                    return Option.Some(sel)
+                }
+            }
+            Option.None
+        }
+        .None => Option.None,
+    }
+}
+
+/// `select_surrounding_scope` and friends: select the brace pair `which`
+/// picks. With no pair to select the selection is left alone.
+pub fn select(mut s: fiveed.app.state.State, which: Select) -> bool {
+    let i = fiveed.app.state.State.active_index(s)
+    if i >= s.panels.len() {
+        return false
+    }
+    let pos = s.panels[i].view.cursor
+    let view = s.panels[i].view
+    let ps = match pairs(s, i) {
+        .Some(v) => v,
+        .None => {
+            s.note("File is too large to scan scopes; wait for indexing")
+            return false
+        }
+    };
+    let selection = pair_selection(view, ps.clone())
+    let n = ps.len()
+    let found: Option<(u64, u64)> = match which {
+        .Surrounding => {
+            // innermost pair strictly around the cursor
+            let out: Option<(u64, u64)> = Option.None
+            let k = n
+            while k > 0u64 {
+                let r = ps[k - 1u64]
+                if r.0 < pos && pos < r.1 {
+                    out = Option.Some(r)
+                    break
+                }
+                k = k - 1u64
+            }
+            out
+        }
+        .SurroundingMaximal => {
+            let out: Option<(u64, u64)> = Option.None
+            for k in 0..n {
+                let r = ps[k]
+                if r.0 < pos && pos < r.1 {
+                    out = Option.Some(r)
+                    break
+                }
+            }
+            out
+        }
+        .NextAbsolute => {
+            let out: Option<(u64, u64)> = Option.None
+            for k in 0..n {
+                let r = ps[k]
+                if r.0 > pos {
+                    out = Option.Some(r)
+                    break
+                }
+            }
+            out
+        }
+        .NextAfterCurrent => {
+            let base = match selection {
+                .Some(sel) => sel.1,
+                .None => pos,
+            }
+            let out: Option<(u64, u64)> = Option.None
+            for k in 0..n {
+                let r = ps[k]
+                if r.0 > base {
+                    out = Option.Some(r)
+                    break
+                }
+            }
+            out
+        }
+        .PrevAbsolute => {
+            let out: Option<(u64, u64)> = Option.None
+            let k = n
+            while k > 0u64 {
+                let r = ps[k - 1u64]
+                if r.0 < pos {
+                    out = Option.Some(r)
+                    break
+                }
+                k = k - 1u64
+            }
+            out
+        }
+        .PrevTopMost => {
+            let near: Option<(u64, u64)> = Option.None
+            let k = n
+            while k > 0u64 {
+                let r = ps[k - 1u64]
+                if r.0 < pos {
+                    near = Option.Some(r)
+                    break
+                }
+                k = k - 1u64
+            }
+            let out: Option<(u64, u64)> = Option.None
+            match near {
+                .Some(inner) => {
+                    for j in 0..n {
+                        let r = ps[j]
+                        if r.0 < inner.0 && inner.0 < r.1 {
+                            out = Option.Some(r)
+                            break
+                        }
+                    }
+                }
+                .None => (),
+            }
+            out
+        }
+    };
+    match found {
+        .Some(r) => {
+            let next = s.panels[i].clone()
+            next.view.cursor = r.0
+            next.view.mark = Option.Some(r.1)
+            s.panels[i] = next
+            true
+        }
+        .None => false,
+    }
+}
+
+/// `delete_current_scope`: when a whole brace pair is selected, remove its two
+/// braces and keep the text between them. A line that holds only `{` or `}`
+/// loses the whole line (`code.rs::File::scope`, `ScopeAction::Delete`).
+pub fn delete(mut s: fiveed.app.state.State) -> bool {
+    let i = fiveed.app.state.State.active_index(s)
+    if i >= s.panels.len() {
+        return false
+    }
+    let view = s.panels[i].view
+    let ps = match pairs(s, i) {
+        .Some(v) => v,
+        .None => {
+            s.note("File is too large to scan scopes; wait for indexing")
+            return false
+        }
+    };
+    let range = match pair_selection(view, ps) {
+        .Some(r) => r,
+        .None => return false,
+    };
+    let b = s.panels[i].doc.buffer
+    let row_a = b.row(range.0)
+    let row_z = b.row(range.1)
+    let first = b.line(row_a)
+    let last = b.line(row_z)
+    let a_lo = range.0
+    let a_hi = range.0 + 1u64
+    let z_lo = range.1 - 1u64
+    let z_hi = range.1
+    if first.0 != last.0 {
+        if trim_is(fiveed.app.editor.slice_bytes(b, first.0, first.1), "{") {
+            a_lo = first.0
+            a_hi = b.start(row_a + 1u64)
+        }
+        if trim_is(fiveed.app.editor.slice_bytes(b, last.0, last.1), "}") {
+            z_lo = last.0
+            z_hi = b.start(row_z + 1u64)
+        }
+    }
+    if a_hi > z_lo {
+        // The pair shares one line: remove the two braces separately.
+        a_hi = range.0 + 1u64
+        z_lo = range.1 - 1u64
+    }
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(s.panels[i].view)
+    let edits: [fiveed.core.buffer.Edit; 2] = [
+        fiveed.core.buffer.Edit { lo: a_lo, hi: a_hi, text: Vec.new<u8>() },
+        fiveed.core.buffer.Edit { lo: z_lo, hi: z_hi, text: Vec.new<u8>() },
+    ]
+    let ok: bool = try {
+        s.panels[i].doc.buffer.edit(edits, mut views.view_of_mut())?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if ok {
+        s.panels[i].view = views[0]
+    }
+    ok
+}
+
+/// Whether `bytes`, with leading and trailing ASCII whitespace removed, is `text`.
+priv fn trim_is(bytes: Vec<u8>, text: str) -> bool {
+    let want = std.bytes.of_str(text)
+    let n = bytes.len()
+    let m = want.len()
+    let lo = 0u64
+    while lo < n && is_space(bytes[lo]) {
+        lo = lo + 1u64
+    }
+    let hi = n
+    while hi > lo && is_space(bytes[hi - 1u64]) {
+        hi = hi - 1u64
+    }
+    if hi - lo != m {
+        return false
+    }
+    for k in 0..m {
+        if bytes[lo + k] != want[k] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_space(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8
+}
+
+/// The pane's line ending (`Endings.newline` for the pane's EOL mode).
+priv fn newline_bytes(s: fiveed.app.state.State, i: u64) -> Vec<u8> {
+    let mode = match fiveed.app.state.State.eol_mode(s, s.panels[i].id) {
+        .Some(m) => m,
+        .None => fiveed.core.endings.detect_endings(s.panels[i].doc.buffer),
+    }
+    std.bytes.of_str(fiveed.core.endings.Endings.newline(mode))
+}
+
+/// `place_in_scope`: put `{` above and `}` below the selected lines (or the
+/// cursor's line) and leave the cursor inside (`editing.rs::write_code`,
+/// `WriteCode::Enclose { open: "{", close: "}" }`).
+pub fn place(mut s: fiveed.app.state.State) -> bool {
+    let i = fiveed.app.state.State.active_index(s)
+    if i >= s.panels.len() {
+        return false
+    }
+    let view = s.panels[i].view
+    let pos = view.cursor
+    let range = match fiveed.core.buffer.View.selection(view) {
+        .Some(sel) => sel,
+        .None => (pos, pos),
+    }
+    let b = s.panels[i].doc.buffer
+    let a = b.start(b.row(range.0))
+    let z = b.line(b.row(range.1)).1
+    let nl = newline_bytes(s, i)
+    let open = std.bytes.of_str("{")
+    let close = std.bytes.of_str("}")
+    let head = Vec.new<u8>()
+    head.push_bytes(open.view_of())
+    head.push_bytes(nl.view_of())
+    let tail = Vec.new<u8>()
+    tail.push_bytes(nl.view_of())
+    tail.push_bytes(close.view_of())
+    let views = Vec.new<fiveed.core.buffer.View>()
+    views.push(s.panels[i].view)
+    let edits: [fiveed.core.buffer.Edit; 2] = [
+        fiveed.core.buffer.Edit { lo: a, hi: a, text: head },
+        fiveed.core.buffer.Edit { lo: z, hi: z, text: tail },
+    ]
+    let ok: bool = try {
+        s.panels[i].doc.buffer.edit(edits, mut views.view_of_mut())?
+        true
+    } catch {
+        fiveed.core.buffer.EditError.Overlapping => false,
+        fiveed.core.buffer.EditError.OutOfRange => false,
+    }
+    if ok {
+        let next = s.panels[i].clone()
+        next.view = views[0]
+        next.view.cursor = pos + 1u64 + nl.len()
+        s.panels[i] = next
+    }
+    ok
+}
+
+/// `close_all_code`: close every clean code buffer of the code extension set
+/// (`files.rs::close_code`). Dirty ones stay open and are counted in the
+/// message "Kept N unsaved buffers open". A pane that would leave the window
+/// without an editor is reset to a scratch buffer instead.
+pub fn close_all_code(mut s: fiveed.app.state.State) -> bool {
+    let exts = fiveed.app.jumps.code_extensions(s)
+    let kept = 0u64
+    let closed = 0u64
+    let n = s.panels.len()
+    let i = n
+    while i > 0u64 {
+        let ix = i - 1u64
+        let pane = s.panels[ix].clone()
+        let is_code: bool = match pane.doc.path() {
+            .Some(p) => match (try std.path.file_name(p)) {
+                .Ok(name) => fiveed.app.jumps.has_extension(name, exts.clone()),
+                .Err(_) => false,
+            },
+            .None => false,
+        }
+        if is_code {
+            if pane.doc.buffer.is_dirty() {
+                kept = kept + 1u64
+            } else if s.panels.len() > 1u64 {
+                let _ = try s.panels.remove(ix)
+                closed = closed + 1u64
+            } else {
+                let fresh = fiveed.app.editor.EditorPane.new(pane.id)
+                s.panels[ix] = fresh
+                closed = closed + 1u64
+            }
+        }
+        i = ix
+    }
+    let _ = closed
+    if s.active >= s.panels.len() && s.panels.len() > 0u64 {
+        s.active = s.panels.len() - 1u64
+    }
+    if kept > 0u64 {
+        s.note("Kept ${kept} unsaved buffers open")
+    }
+    true
+}
+
+/// `open_all_code` / `open_all_code_recursive`: the `Open` job scans `s.root`
+/// for code files. The specs are built here (`docs/code-index.md`).
+pub fn queue_open_all(mut s: fiveed.app.state.State, recursive: bool) {
+    s.opening_recursive = recursive
+    s.pending.push(fiveed.app.state.Msg.OpenAllCode)
+}

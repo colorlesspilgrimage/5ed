@@ -20,24 +20,25 @@ priv fn parity_rows() -> Vec<ParityRow> {
     rows.push(row("using", "cursor and mark, moving", "`editor.blood`, `keys.blood`", "M6.2 goldens", false))
     rows.push(row("using", "panels and buffers (split, switch, swap, close, save/reload)", "`state.blood`, `editor.blood`, `keys.blood`", "M6.1 `keys_test`, M6.2 two-pane golden", false))
     rows.push(row("using", "search and replace (incremental, replace step)", "`editor.blood`, `prompt.blood`, `listers.blood`", "M6.2/M6.3/M6.4", false))
-    rows.push(row("using", "build panel and jumps", "`build_panel.blood`, `jobs.blood`", "M6.3 build frame; M6.5 job", false))
+    rows.push(row("using", "build panel and jumps", "`build_panel.blood`, `jumps.blood`, `jobs.blood`", "M6.3 build frame; M6.5 job; catch-up: build-panel jumps record the jump stack (`jumps_test`)", false))
     rows.push(row("using", "undo / redo", "`fiveed.core` (done), `keys.blood`", "core tests + M6.1", false))
-    rows.push(row("using", "keyboard macros (`*keyboard*`)", "—", "**deferred**", true))
-    rows.push(row("using", "running other programs (`execute_any_cli`)", "`build_panel.blood`, `jobs.blood`", "M6.5 (output buffer + jumps); repeat deferred", false))
+    rows.push(row("using", "keyboard macros (`*keyboard*`)", "`state.blood`, `keys.blood`", "catch-up: record/replay in `keys_test`", false))
+    rows.push(row("using", "running other programs (`execute_any_cli`)", "`build_panel.blood`, `jobs.blood`", "M6.5 (output buffer + jumps); repeat in catch-up", false))
     rows.push(row("buffers-and-jumps", "special buffers `*scratch*` `*messages*` `*compilation*` `*search*` `*decls*` `*dump*`", "`state.blood` (`note`), `build_panel.blood`, `listers.blood`", "M6.0 golden shows `*scratch*`; M6.3/M6.5", false))
-    rows.push(row("buffers-and-jumps", "jump forms, sub-jumps, jump list, sticky jumps", "`fiveed.project.diagnostics`, `fiveed.core` anchors, `build_panel.blood`", "M6.3 jump tests", false))
-    rows.push(row("buffers-and-jumps", "jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`)", "`keys.blood`", "M6.1 dispatch + M6.3 behaviour", false))
-    rows.push(row("code-index", "symbol index, jump to definition", "`fiveed.syntax.Index`, `jobs.blood` (Syntax), `listers.blood`", "M6.5; index tests already in `fiveed.syntax`", false))
+    rows.push(row("buffers-and-jumps", "jump forms, sub-jumps, jump list, sticky jumps", "`fiveed.project.diagnostics`, `fiveed.core` anchors, `build_panel.blood`, `jumps.blood`", "M6.3 jump tests; catch-up: jump list forms/sub-jumps/sticky walk, jump stack and `jump_to_last_point` (`jumps_test`)", false))
+    rows.push(row("buffers-and-jumps", "jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`)", "`keys.blood`, `jumps.blood`", "M6.1 dispatch; catch-up: `goto_*_jump*`, `jump_to_last_point`, `goto_jump_at_cursor[_same_panel]`, `if_read_only_goto_position[_same_panel]`, `view_jump_list_with_lister` (`jumps_test`)", false))
+    rows.push(row("code-index", "symbol index, jump to definition", "`fiveed.syntax.Index`, `jobs.blood` (Syntax), `jumps.blood`, `listers.blood`", "M6.5; catch-up: `State.indexes` from `JobOutcome.Syntax` (`ensure_indexes`), `jump_to_definition[_at_cursor]`, function listers (`jumps_test`); index tests already in `fiveed.syntax`", false))
+    rows.push(row("scopes", "scope select/place/delete, `close_all_code`, `open_all_code[_recursive]`", "`scopes.blood`, `jumps.blood`, `keys.blood`, `jobs.blood`", "catch-up: brace-pair scans over `fiveed.syntax.lex`, selection, brace/line deletion, `place_in_scope`, clean/dirty close, open-all scan (`jumps_test`)", false))
     rows.push(row("git", "open/close, five boxes, preview, keys, filter, stage/unstage, commit/amend, discard, ignore, stash, branches/remotes/tags/worktrees, hunk/line staging, graph", "`git_panel.blood` + `fiveed.git`", "M6.3 fixture-repo frames and key tests", false))
-    rows.push(row("git", "history rewrites (rebase, reword, drop, squash, fixup, move, cherry-pick, revert, reset)", "`git_panel.blood`", "**deferred** (read views in M6; write ops only stage/unstage/discard/commit/amend/stash/ignore/checkout/new branch/rename)", true))
-    rows.push(row("projects", "project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`", "`fiveed.project` (done), `build_panel.blood`, `keys.blood`", "M6.3/M6.5; `project_reprint` **deferred**", true))
+    rows.push(row("git", "history rewrites (rebase, reword, drop, squash, fixup, edit, move, cherry-pick, revert, reset, in-progress continue/abort/skip, reflog undo)", "`git_panel.blood`, `jobs.blood`, `fiveed.git.history`", "M6.5 `git_panel_test` fixture repos: reword/drop/squash/fixup/edit/move, merge refusal, conflict stop + m a, cherry-pick, revert, reset, undo, filter refusals; `keys_test` dispatch", false))
+    rows.push(row("projects", "project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`, `project_go_to_root_directory`, `go_to_user_directory`, `open_file_in_quotes`, `open_matching_file_cpp`, default handlers", "`fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood`, `jumps.blood`", "M6.3/M6.5; catch-up: `project_reprint` job rewrites the project file via `Project.reprint`, refusals to `*messages*` (`parity_test`); `load_project` job + untrusted refusal, F-key approval prompt + real command run, command lister, root/user directory, quoted and matching-file opens, `default_*` handlers (`jumps_test`)", false))
     rows.push(row("agents", "agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap", "`agent_panel.blood`, `session.blood`, `keys.blood`", "M6.4", false))
-    rows.push(row("agents", "follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload", "`session.blood`, `jobs.blood`", "reload check in M6.5; follow animation and touched-file watcher **deferred**", true))
+    rows.push(row("agents", "follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload", "`session.blood`, `jobs.blood`", "catch-up: follow tick/reload and touched watcher wired into `run`; `wire_test`, `follow_test`", false))
     rows.push(row("bindings", "`bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*`", "`fiveed.config.bindings` (done), `keys.blood`, `state.blood`", "M6.1 `keys_test`", false))
     rows.push(row("keys", "every default binding in `keys_global`/`keys_file`/`keys_code` resolves", "`keys.blood` + `ship_files/bindings.5ed`", "M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh", false))
-    rows.push(row("commands", "every command reachable from the command lister", "`keys.blood`, `listers.blood`", "M6.1 exhaustive `apply` arm test; M6.3 lister frame", false))
+    rows.push(row("commands", "every command reachable from the command lister", "`keys.blood`, `listers.blood`", "M6.1 exhaustive `apply` arm test; M6.3 lister frame; only `write_text_input`/`write_text_and_auto_indent` remain explicit no-ops", false))
     rows.push(row("config", "`mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files`", "`state.blood`, `editor.blood`, `git_panel.blood`", "M6.2/M6.3 goldens with non-default config", false))
-    rows.push(row("config", "theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`)", "—", "**deferred** (theme is `ui.tokens.Theme.Dark` in M6)", true))
+    rows.push(row("config", "theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`)", "`state.blood` (`ThemeConfig`), `keys.blood`", "catch-up: parsed and stored on `State.theme`; terminal no-op for font/AA rendering (theme is `ui.tokens.Theme.Dark`)", false))
     rows.push(row("notepad-mode", "`mode = \"notepad-like\"`, selection ranges, keys", "`state.blood` (`EditMode`), `editor.blood`, `keys.blood`", "M6.2 golden + M6.1", false))
     rows.push(row("getting-started", "build, checks, where files live", "`main.blood`, `app.blood`", "`blood build fiveed.app.main`; `blood check`; `blood test`", false))
     rows
@@ -54,16 +55,16 @@ priv fn row(doc: str, feature: str, module: str, proof: str, deferred: bool) -> 
 }
 
 /// Module file names the checklist can name.
-const MODULE_FILES: [str; 14] = [
+const MODULE_FILES: [str; 16] = [
     "app.blood", "main.blood", "jobs.blood", "state.blood", "keys.blood",
     "editor.blood", "draw.blood", "listers.blood", "git_panel.blood",
     "build_panel.blood", "agent_panel.blood", "prompt.blood", "session.blood",
-    "fiveed.syntax.index",
+    "jumps.blood", "scopes.blood", "fiveed.syntax.index",
 ]
 
 test "parity: the checklist table covers every M6 row and has no unchecked row" {
     let rows = parity_rows()
-    assert rows.len() == 24u64
+    assert rows.len() == 25u64
     let deferred_count = 0u64
     let seen = Vec.new<str>()
     for r in rows {
@@ -79,8 +80,8 @@ test "parity: the checklist table covers every M6 row and has no unchecked row" 
         }
         seen.push(r.doc.clone())
     }
-    // Only the five documented deferrals exist; everything else is checked.
-    assert deferred_count == 5u64
+    // No documented deferral remains; everything is checked.
+    assert deferred_count == 0u64
     // The M6.5 modules are named by the getting-started row.
     let mut_seen = false
     for r in rows {
@@ -132,11 +133,13 @@ test "parity: every module named by the checklist is a known file" {
 
 test "parity: app module files exist on disk" {
     provide { std.sys.Host } {
-        let files: [str; 4] = [
+        let files: [str; 6] = [
             "pkg/fiveed.app/app.blood",
             "pkg/fiveed.app/main.blood",
             "pkg/fiveed.app/jobs.blood",
             "pkg/fiveed.app/state.blood",
+            "pkg/fiveed.app/jumps.blood",
+            "pkg/fiveed.app/scopes.blood",
         ]
         for f in files {
             let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f))?
@@ -364,4 +367,256 @@ test "jobs: slot bookkeeping and request queueing" {
     std.sync.Channel.close(requests)
     std.sync.Channel.release(move requests)
     std.sync.Channel.release(move inbox)
+}
+
+// --- Catch-up: execute_any_cli repeat, project_reprint, snippet pick --------
+
+/// The buffer's bytes as text (for on-disk fixtures).
+priv fn file_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let doc = fiveed.core.file.Document.open(0u64, path)?
+    let len = fiveed.core.buffer.Buffer.len(doc.buffer)
+    let out = std.bytes.Bytes.new()
+    fiveed.core.buffer.Buffer.slice_into(doc.buffer, 0u64, len, mut out)
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+test "app: execute_any_cli submits a shell job and execute_previous_cli repeats it" {
+    let s = fresh()?
+    let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+    let request_sink = std.sync.Channel.sink(requests)
+    let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+    let result_sink = std.sync.Channel.sink(results)
+    let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+    let inbox_sink = std.sync.Channel.sink(inbox)
+    let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+
+    fiveed.app.prompt.PromptState.ask(mut s.prompt, fiveed.app.prompt.PromptKind.ExecuteCli, "Output buffer", "*dump*")
+    tui.TextInputState.set_text(mut s.prompt.second, "ls -la")
+    s.prompt.open = true
+    s.focus = fiveed.app.state.Focus.Prompt
+    let act = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.PromptSubmit)
+    assert act is .Redraw
+    assert !s.prompt.open
+    assert s.jobs.len() == 1u64
+    assert s.jobs[0u64].kind is .Shell
+    assert s.build.open
+    assert s.build.target == "*dump*"
+    match s.overlay {
+        .Some(p) => assert p is .Build,
+        .None => assert false,
+    }
+    match s.last_cli {
+        .Some(spec) => {
+            assert spec.out == "*dump*"
+            assert spec.command == "ls -la"
+        }
+        .None => assert false,
+    }
+    match std.sync.Channel.try_recv(requests) {
+        .Ok(req) => match req {
+            .Shell { script, out, .. } => {
+                assert script == "ls -la"
+                assert out == "*dump*"
+            }
+            _ => assert false,
+        },
+        .Err(_) => assert false,
+    }
+
+    // `execute_previous_cli` queues (apply is pure) and handle_msg drains it
+    // into a second shell job with the remembered buffer name and command.
+    let rep = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ExecutePreviousCli)
+    assert rep is .Redraw
+    assert s.pending.len() == 1u64
+    let act2 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+    assert act2 is .Redraw
+    assert s.pending.len() == 0u64
+    assert s.jobs.len() == 2u64
+    assert s.jobs[1u64].kind is .Shell
+    match std.sync.Channel.try_recv(requests) {
+        .Ok(req) => match req {
+            .Shell { script, out, .. } => {
+                assert script == "ls -la"
+                assert out == "*dump*"
+            }
+            _ => assert false,
+        },
+        .Err(_) => assert false,
+    }
+    fiveed.app.jobs.Jobs.close(move jobs)
+    std.sync.Channel.close(requests)
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move inbox)
+}
+
+test "app: project_reprint rewrites the project file and notes it" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-parity-reprint")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let path: str = std.r#test.TempDir.join(td, "project.5ed")?
+        let src = r#"version(2);project_name="demo";load_paths={.linux={{.path=".",.recursive=false,.relative=true}}};"#
+        std.sys.Fs.write(path.clone(), std.bytes.of_str(src))?
+        let settings = fiveed.config.parse.Config.parse("")?
+        let project = fiveed.project.project.Project.load(root.clone(), settings)?
+        let s = fiveed.app.state.State.new(settings)
+        s.root = root
+        s.project = Option.Some(project.clone())
+
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+
+        let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.ProjectReprint)
+        assert act is .Redraw
+        assert s.pending.len() == 1u64
+        let act2 = fiveed.app.handle_msg(mut s, mut jobs, fiveed.app.state.Msg.Noop)
+        assert act2 is .Redraw
+        assert s.pending.len() == 0u64
+        assert s.jobs.len() == 1u64
+        assert s.jobs[0u64].kind is .ProjectPrint
+        let slot = s.jobs[0u64].id
+        match std.sync.Channel.try_recv(requests) {
+            .Ok(req) => match req {
+                .Reprint { project: queued, .. } => {
+                    assert fiveed.project.project.Project.path(queued) == path
+                }
+                _ => assert false,
+            },
+            .Err(_) => assert false,
+        }
+
+        // Run the job body the worker runs, then apply its reply.
+        let outcome = fiveed.app.jobs.reprint_project(slot, project.clone())
+        let outcome_ok = match outcome {
+            .ProjectReprint { path: got, text, ok, .. } => {
+                assert ok
+                assert got == path
+                assert text.len() > 0u64
+                true
+            }
+            _ => false,
+        }
+        assert outcome_ok
+        let reply = fiveed.app.jobs.JobReply { slot, outcome }
+        assert fiveed.app.jobs.apply_reply(mut s, mut jobs, move reply)
+        assert s.message == "Reprinted ${path}"
+        assert s.jobs.len() == 0u64
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+        let on_disk = file_text(path.clone())?
+        assert on_disk != src
+        assert on_disk.contains("project_name = \"demo\";")
+        assert on_disk.contains("load_paths = {")
+        // `apply_reply` refreshed the cached project from the printed text and
+        // the file is already canonical (a second reprint succeeds).
+        match s.project {
+            .Some(p) => {
+                let canonical = fiveed.project.reprint.print(
+                    fiveed.config.parse.Config.parse(on_disk.clone())?,
+                )
+                assert on_disk == canonical
+                let again = fiveed.app.jobs.reprint_project(1u64, p)
+                match again {
+                    .ProjectReprint { ok, .. } => assert ok,
+                    _ => assert false,
+                }
+            }
+            .None => assert false,
+        }
+    }
+}
+
+test "app: project_reprint refusal goes to *messages* and leaves the file" {
+    provide { std.sys.Host, std.mem.Arena, fiveed.project.project.TrustSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-parity-refuse")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        let path: str = std.r#test.TempDir.join(td, "project.5ed")?
+        let src = r#"version(2);project_name="demo";load_paths={.linux={{.path=".",.recursive=false,.relative=true}}};"#
+        std.sys.Fs.write(path.clone(), std.bytes.of_str(src))?
+        let settings = fiveed.config.parse.Config.parse("")?
+        let project = fiveed.project.project.Project.load(root.clone(), settings)?
+        let s = fiveed.app.state.State.new(settings)
+        s.root = root
+        s.project = Option.Some(project.clone())
+
+        // Change the file after loading so `Project.reprint` refuses (Changed).
+        let edited = "${src} "
+        std.sys.Fs.write(path.clone(), std.bytes.of_str(edited))?
+        let outcome = fiveed.app.jobs.reprint_project(9u64, project.clone())
+        let refused = match outcome {
+            .ProjectReprint { ok, message, text, .. } => {
+                assert !ok
+                assert message.len() > 0u64
+                assert text == ""
+                true
+            }
+            _ => false,
+        }
+        assert refused
+        // The refusal leaves the changed file untouched.
+        assert file_text(path.clone())? == edited
+
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+        let reply = fiveed.app.jobs.JobReply { slot: 9u64, outcome }
+        assert fiveed.app.jobs.apply_reply(mut s, mut jobs, move reply)
+        assert s.message.len() > 0u64
+        assert s.message != "Reprinted ${path}"
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
+test "app: picking a snippet from the lister expands it at the cursor" {
+    let s = fresh()?
+    let act = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.SnippetLister)
+    assert act is .Redraw
+    assert s.listers.open
+    assert s.listers.kind is .Snippets
+    let act2 = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(0u64))
+    assert act2 is .Redraw
+    assert !s.listers.open
+    let len = fiveed.core.buffer.Buffer.len(s.panels[0].doc.buffer)
+    assert len == 14u64
+}
+
+test "app: picking a command from the command lister runs it" {
+    let s = fresh()?
+    let _ = fiveed.app.keys.apply(mut s, fiveed.config.commands.Command.CommandLister)
+    assert s.listers.open
+    assert s.listers.kind is .Commands
+    let mut_new: Option<u64> = Option.None
+    let n = s.listers.items.len()
+    for i in 0..n {
+        if s.listers.items[i].label == "interactive_new" {
+            mut_new = Option.Some(s.listers.items[i].target)
+        }
+    }
+    let target = match mut_new {
+        .Some(t) => t,
+        .None => {
+            assert false
+            0u64
+        }
+    }
+    let before = s.panels.len()
+    let act = fiveed.app.on_msg(mut s, fiveed.app.state.Msg.ListerPick(target))
+    assert act is .Redraw
+    assert !s.listers.open
+    assert s.panels.len() == before + 1u64
 }

@@ -13,6 +13,9 @@ pub enum ListerKind {
     ProjectCommands,
     Agents,
     Files,
+    Snippets,
+    /// Jump list / code-index symbols: `target` is a hit index in `State.jump_list`.
+    Jumps,
 }
 
 /// One lister row. `target` is the row's payload (a command index, buffer id or
@@ -263,6 +266,8 @@ pub fn ListerState.title(s: ListerState) -> str {
         .ProjectCommands => "Project commands".clone(),
         .Agents => "Agents".clone(),
         .Files => "Files".clone(),
+        .Snippets => "Snippets".clone(),
+        .Jumps => "Jumps".clone(),
     }
 }
 

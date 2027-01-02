@@ -296,6 +296,7 @@ priv fn follow(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
     }
     match find_pane(s, d.path.clone()) {
         .Some(ix) => {
+            fiveed.app.jumps.record_follow(mut s, d.path.clone(), d.line, d.column)
             let pane = s.panels[ix].clone()
             let off = offset_for(pane, d.line, d.column)
             let row = pane.doc.buffer.row(off)

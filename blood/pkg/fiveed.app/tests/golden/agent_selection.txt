@@ -1,0 +1,10 @@
+ Agent: claude
+ ────────────────────────────────────────────────
+ hello world
+ second line
+ FOLLOW
+
+
+
+
+ ● Follow 5ed [agent] ● claude working Ln 1 Col 1

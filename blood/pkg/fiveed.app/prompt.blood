@@ -14,6 +14,16 @@ pub enum PromptKind {
     GitCommit,
     GitFilter,
     GitNewBranch,
+    /// `s` in the Files box: the stash message.
+    GitStash,
+    /// `n` in the Worktrees list: the folder of the new worktree.
+    GitWorktree,
+    /// `r` in the Commits box: summary then description of the commit.
+    GitReword,
+    /// `execute_any_cli`: output buffer name then shell command.
+    ExecuteCli,
+    /// `multi_paste_interactive_quick`: "How many slots to paste".
+    MultiPasteCount,
 }
 
 /// What a prompt answered.
@@ -58,6 +68,13 @@ pub fn PromptState.ask(mut s: PromptState, kind: PromptKind, title: str, initial
     s.open = true
     s.kind = kind
     s.title = fiveed.app.state.safe_text(title)
+    if kind is .GitCommit || kind is .GitReword {
+        s.input = tui.TextInputState.multiline()
+        s.second = tui.TextInputState.multiline()
+    } else {
+        s.input = tui.TextInputState.single_line()
+        s.second = tui.TextInputState.single_line()
+    }
     s.input.set_text(initial.clone())
     s.second.clear()
 }
@@ -79,9 +96,10 @@ pub fn PromptState.second_text(s: PromptState) -> str {
     s.second.text()
 }
 
-/// Whether `kind` shows a second input (replace-with, new branch name).
+/// Whether `kind` shows a second input (replace-with, commit description,
+/// shell command, reword description).
 pub fn needs_second(kind: PromptKind) -> bool {
-    kind is .Replace || kind is .GitNewBranch
+    kind is .Replace || kind is .GitCommit || kind is .GitReword || kind is .ExecuteCli
 }
 
 /// Draw the toast (if any) and the open minibox as an overlay.
@@ -112,9 +130,18 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
                 let two = needs_second(s.prompt.kind)
                 let height: tui.Sizing = if two { tui.Sizing.fixed(7u16) } else { tui.Sizing.fixed(5u16) }
                 tui.kit.modal(mut v, "prompt", title, width: .fixed(60), height: height, border: .Rounded, padding: .x(1)) { v =>
-                    tui.text_input(mut v, "prompt-input", mut s.prompt.input, "", tui.TextInputOptions {})
+                    let first_placeholder: str = if s.prompt.kind is .ExecuteCli { "buffer name".clone() } else { "".clone() }
+                    tui.text_input(mut v, "prompt-input", mut s.prompt.input, first_placeholder, tui.TextInputOptions {})
                     if two {
-                        let placeholder: str = if s.prompt.kind is .Replace { "with".clone() } else { "branch name".clone() }
+                        let placeholder: str = if s.prompt.kind is .Replace {
+                            "with".clone()
+                        } else if s.prompt.kind is .ExecuteCli {
+                            "command".clone()
+                        } else if s.prompt.kind is .GitReword || s.prompt.kind is .GitCommit {
+                            "description".clone()
+                        } else {
+                            "branch name".clone()
+                        }
                         tui.text_input(mut v, "prompt-second", mut s.prompt.second, placeholder, tui.TextInputOptions {})
                     }
                 }

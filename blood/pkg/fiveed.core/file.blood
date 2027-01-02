@@ -138,6 +138,19 @@ pub fn Document.scratch(id: u64) -> Document {
     }
 }
 
+/// A document built from a read another thread already made: the `Open` job
+/// hands the UI the file's bytes, path and stamp so opening a file stays off
+/// the event thread.
+pub fn Document.from_read(id: u64, move read: DiskRead) -> Document {
+    let DiskRead { path, data, stamp } = move read
+    Document {
+        buffer: fiveed.core.buffer.Buffer.new(data),
+        id,
+        path: Option.Some(path),
+        disk: Option.Some(stamp),
+    }
+}
+
 /// Caller-assigned identity of this document instance.
 pub fn Document.id(d: Document) -> u64 {
     d.id

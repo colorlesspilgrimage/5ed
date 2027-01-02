@@ -50,6 +50,26 @@ test "listers: titles for every kind" {
     assert s.title() == "Agents"
     s.set_items(fiveed.app.listers.ListerKind.Files, sample())
     assert s.title() == "Files"
+    s.set_items(fiveed.app.listers.ListerKind.Snippets, sample())
+    assert s.title() == "Snippets"
+}
+
+test "listers: snippets kind filters and picks by target" {
+    let state = empty_state()?
+    let items: Vec<fiveed.app.listers.ListerItem> = Vec.new()
+    items.push(item("if", "if (){  }", 0u64))
+    items.push(item("for", "for (;;){  }", 7u64))
+    state.listers.set_items(fiveed.app.listers.ListerKind.Snippets, items)
+    assert state.listers.title() == "Snippets"
+    assert state.listers.count() == 2u64
+    state.listers.set_query("for")
+    assert state.listers.count() == 1u64
+    assert state.listers.target() is .Some(7u64)
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(70, 16)
+    let _ = app.draw { mut v => fiveed.app.listers.draw(mut state, mut v) }
+    assert app.contains("Snippets")
+    assert app.contains("for")
+    assert !app.contains("if (){")
 }
 
 test "listers: fuzzy filter keeps matches and targets follow the filter" {

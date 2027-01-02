@@ -4,6 +4,7 @@ namespace fiveed.app.draw
 
 /// Draw the whole shell frame from `s`.
 pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    fiveed.app.agent_panel.ensure_config(mut s)
     v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
         v.box(tui.Box { width: .Fill, height: .Fill }) { mut v =>
             match s.overlay {
@@ -17,14 +18,70 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
             }
         }
         v.text_untrusted(s.message, .{ dim: true })
-        let left = fiveed.app.state.safe_text(status_left(s))
-        let right = fiveed.app.state.safe_text(status_right(s))
-        tui.kit.status_bar(mut v, "status", left, right)
+        draw_status(s, mut v)
     }
     if s.listers.open {
         fiveed.app.listers.draw(mut s, mut v)
     }
     fiveed.app.prompt.draw(mut s, mut v)
+}
+
+/// Status bar: follow dot + `Follow` at the left, then the focused surface,
+/// then every running agent with its coloured dot (`working` while printing,
+/// dim after 1.5 s idle; names that do not fit are left out), and `Ln N Col M`.
+priv fn draw_status(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let th = v.theme()
+    let cols: u64 = v.width().to_u64()
+    let left_text = fiveed.app.state.safe_text(status_left(s))
+    let right = fiveed.app.state.safe_text(status_right(s))
+    let now_ns: u64 = s.agents.clock_ns
+    let follow_segs = fiveed.app.agent_panel.status_segments(s.agents, cols, now_ns)
+    let start: u64 = if s.agents.follow && follow_segs.len() > 0u64 { 1u64 } else { 0u64 }
+    let base_w: u64 = left_text.len() + 1u64
+    let right_w: u64 = right.len() + 1u64
+    let avail: u64 = if cols > 4u64 + base_w + right_w { cols - 4u64 - base_w - right_w } else { 0u64 }
+    v.row_keyed("status", width: .Fill, height: .fixed(1), gap: 1, background: th.raised, padding: .x(1)) { mut v =>
+        v.rich { mut v =>
+            if s.agents.follow && follow_segs.len() > 0u64 {
+                v.span("● Follow", tui.Style {
+                    foreground: th.accent.foreground,
+                    attributes: th.accent.attributes,
+                    bold: true,
+                })
+                v.span(" ", tui.Style { foreground: th.text.foreground })
+            }
+            v.span(left_text, tui.Style {
+                foreground: th.text.foreground,
+                attributes: th.text.attributes,
+                bold: true,
+            })
+            let used: u64 = 0u64
+            let n = follow_segs.len()
+            for i in start..n {
+                let seg = follow_segs[i]
+                let clean = fiveed.app.state.safe_text(seg.text)
+                let w: u64 = clean.len() + 1u64
+                if used + w > avail {
+                    continue
+                }
+                let base_fg = if seg.color.raw() == ui.tokens.PackedColor.default().raw() {
+                    th.text.foreground
+                } else {
+                    seg.color
+                }
+                let st = tui.Style {
+                    foreground: base_fg,
+                    attributes: if seg.bold { th.text.attributes } else { 0u16 },
+                    bold: seg.bold,
+                    dim: seg.dim,
+                }
+                v.span(clean, st)
+                used += w
+            }
+        }
+        v.spacer(.Fill, .fixed(1))
+        v.text(right, foreground: th.quiet.foreground, attributes: th.quiet.attributes)
+    }
 }
 
 /// Left side of the status bar: the program name and the focused surface.
