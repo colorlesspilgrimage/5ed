@@ -13,6 +13,7 @@ The file has one list for each **map**. A map is a set of keys that is active in
 | `keys_code` | A buffer whose extension is in `treat_as_code`. It also has everything in `keys_file`. |
 | `keys_agent` | An [agent pane](agents.md). Only these chords stay with 5ed; every other key goes to the program. |
 | `keys_git` | The [git panel](git.md). Only these chords stay with 5ed; the panel reads the other keys itself. |
+| `keys_space` | The space leader in command mode: the next key after `Space`. |
 
 Each entry of a list is `{ "command", "Key", "Modifier", ... }`: the name of a command, the name of a key, then any number of modifiers.
 
@@ -42,11 +43,25 @@ When two entries of one map have the same key and modifiers, the later one wins.
 
 With `bind_by_physical_key = false` (the default), a key name is the letter your layout produces. With `true` it is the place on a US keyboard.
 
+## Modes
+
+The editor has two keyboard modes. It starts in **command** mode:
+
+- In command mode printable keys do not type into the buffer. They go through the binding maps (`keys_file` or `keys_code`, then `keys_global`).
+- `Return` in command mode enters **insert** mode. In insert mode printable keys (including `Space`) write into the buffer; bound chords such as the arrows, `Control+S` and `Alt+X` keep working.
+- `Escape` in insert mode returns to command mode. `Escape` is handled in code and is not in `bindings.5ed`.
+- In command mode, `Space` opens the **space leader**: the next key is looked up in `keys_space` instead of the normal map. `Escape`, an unbound key or a focus change cancels the pending leader without running anything. A hint overlay lists the shipped `keys_space` keys while it waits.
+
+The mode is per application, not per pane. Prompts, listers, the git panel, the build panel and agent panes keep their own key handling and are not affected by the mode; leaving a prompt or lister for the editor keeps the current mode. The status bar shows `[command]` or `[insert]` while the editor has focus, and insert mode draws a bar cursor instead of a block.
+
+A read-only buffer keeps `Return` on its `if_read_only_goto_position` binding instead of entering insert mode. (The Blood shell has no read-only editor pane yet; the build output lives in the build panel.)
+
 ## What is always bound
 
 These do not come from `bindings.5ed` and cannot be removed there:
 
-- Text input: typing writes the character (in code buffers it also auto-indents).
+- Text input: in insert mode typing writes the character (in code buffers it also auto-indents).
+- Modes and the space leader: `Return` enters insert mode in command mode, `Escape` returns to command mode, and `Space` in command mode starts the space leader.
 - The mouse: a left click sets the cursor and mark, and dragging with the left button moves the cursor. The wheel scrolls. `Control` and the wheel change the font size.
 - Startup, the exit request, and clipboard recording.
 

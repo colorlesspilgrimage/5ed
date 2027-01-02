@@ -168,3 +168,23 @@ keys_git = {
     { "quick_swap_buffer",             "BackwardSlash", "Alt" },
     { "exit_5ed",                      "F4", "Alt" },
 };
+
+keys_space = {
+    { "interactive_open",          "F" },
+    { "interactive_new",           "N" },
+    { "interactive_switch_buffer", "B" },
+    { "interactive_kill_buffer",   "K" },
+    { "git_open",                  "G" },
+    { "save",                      "S" },
+    { "save_all_dirty_buffers",    "A" },
+    { "command_lister",            "X" },
+    { "search",                    "ForwardSlash" },
+    { "query_replace",             "R" },
+    { "goto_line",                 "L" },
+    { "project_command_lister",    "P" },
+    { "agent_open",                "T" },
+    { "open_panel_vsplit",         "V" },
+    { "open_panel_hsplit",         "H" },
+    { "change_active_panel",       "W" },
+    { "execute_any_cli",           "E" },
+};

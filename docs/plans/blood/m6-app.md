@@ -233,7 +233,7 @@ Test-harness facts worth keeping:
 
 | File | Namespace | Concern | State? |
 | --- | --- | --- | --- |
-| `state.blood` | `fiveed.app.state` | `Panel`, `Focus`, `EditMode`, `Msg`, `JobKind`, `JobSlot`, `State`, `State.new`, `default_state`, `note`, `allocate`, `safe_text` | yes |
+| `state.blood` | `fiveed.app.state` | `Panel`, `Focus`, `EditStyle`, `EditMode`, `Msg`, `JobKind`, `JobSlot`, `State`, `State.new`, `default_state`, `note`, `allocate`, `safe_text` | yes |
 | `keys.blood` | `fiveed.app.keys` | `map_for`, `key_name`, `route`, `apply`, `on_key` | no |
 | `draw.blood` | `fiveed.app.draw` | `draw` (top frame), `status_left`, `status_right` | no |
 | `editor.blood` | `fiveed.app.editor` | `EditorPane` (document + view + scroll), `title`, `dirty`, `cursor_row/col`, `visible_rows`, `cursor_position`, `draw_pane` | pane |
@@ -276,7 +276,8 @@ messages without moving strings.
 
 ```blood
 pub struct State {
-    root: str, config: Config, bindings: Bindings, mode: EditMode,
+    root: str, config: Config, bindings: Bindings,
+    edit_style: EditStyle, edit_mode: EditMode, space_pending: bool,
     panels: Vec<EditorPane>, active: u64, focus: Focus,
     overlay: Option<Panel>,
     message: str, toast: Option<Toast>,
@@ -530,12 +531,12 @@ signatures.
 | projects | project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`, `project_go_to_root_directory`, `go_to_user_directory`, `open_file_in_quotes`, `open_matching_file_cpp`, default handlers | `fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood`, `jumps.blood` | M6.3/M6.5; catch-up: `project_reprint` job rewrites the project file via `Project.reprint`, refusals to `*messages*` (`parity_test`); `load_project` job + untrusted refusal, F-key approval prompt + real command run, command lister, root/user directory, quoted and matching-file opens, `default_*` handlers (`jumps_test`) |
 | agents | agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap | `agent_panel.blood`, `session.blood`, `keys.blood` | M6.4 |
 | agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `agent_panel.blood`, `editor.blood`, `draw.blood`, `jobs.blood`, `app.blood` | reload check in M6.5; catch-up: `follow_test` (watcher filters/caps/open-once, replay timing/caps/line-by-line/strike/fade, agent dots/working/idle, pty selection click/double/triple/drag/copy, follow and selection goldens) and `wire_test` (Session wired into `run`: spawn, ticks, watcher poll, key/mouse/copy/paste routing, follow toggle, disk-reload replay) |
-| bindings | `bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*` | `fiveed.config.bindings` (done), `keys.blood`, `state.blood` | M6.1 `keys_test` |
-| keys | every default binding in `keys_global`/`keys_file`/`keys_code` resolves | `keys.blood` + `ship_files/bindings.5ed` | M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh |
-| commands | every command reachable from the command lister | `keys.blood`, `listers.blood`, `app.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame; every bound command is live (audit below); `write_text_input`/`write_text_and_auto_indent` are dispatched through `on_key_matched`/`type_text` (`input_test`) |
+| bindings | `bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*`; Command/Insert modes (`Return` enters insert, `Escape` returns to command), `keys_space` map and the Space leader hint | `fiveed.config.bindings` (done), `keys.blood`, `state.blood`, `draw.blood` | M6.1 `keys_test`; `bindings_test` loads `keys_space` with modifiers; `input_test` covers modes, leader run/cancel and the hint; `editor_test` checks `[command]`/`[insert]` and the bar cursor |
+| keys | every default binding in `keys_global`/`keys_file`/`keys_code`/`keys_space` resolves; Command mode gates printable input and `Space` opens the leader | `keys.blood` + `ship_files/bindings.5ed` | M6.1 test walks `Bindings`; `keys_test` `map_for`/`route` for `keys_space`; `input_test` mode and leader tests; `check-docs` keeps `docs/keys.md` fresh |
+| commands | every command reachable from the command lister; `keys_space` binds only existing commands | `keys.blood`, `listers.blood`, `app.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame; every bound command is live (audit below); `write_text_input`/`write_text_and_auto_indent` are dispatched through `on_key_matched`/`type_text` (`input_test`); leader commands run via `keys_space` (`input_test`) |
 | config | `mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files` | `state.blood`, `editor.blood`, `git_panel.blood` | M6.2/M6.3 goldens with non-default config |
 | config | theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`) | `state.blood` (`ThemeConfig`), `keys.blood` | catch-up: parsed/stored/clamped, toggle commands flip them (`keys_test`); font/AA/rounding/palette are documented terminal no-ops (TUI uses `ui.tokens.Theme.Dark`); virtual-whitespace rendering hook is exposed on `State.theme` |
-| notepad-mode | `mode = "notepad-like"`, selection ranges, keys | `state.blood` (`EditMode`), `editor.blood`, `keys.blood` | M6.2 golden + M6.1 |
+| notepad-mode | `mode = "notepad-like"`, selection ranges, keys | `state.blood` (`EditStyle`), `editor.blood`, `keys.blood` | M6.2 golden + M6.1 |
 | getting-started | build, checks, where files live | `main.blood`, `app.blood` | `blood build fiveed.app.main`; `blood check`; `blood test` |
 
 ### Remaining no-op `apply` arms (audit 2027-01-02, after the jumps catch-up)

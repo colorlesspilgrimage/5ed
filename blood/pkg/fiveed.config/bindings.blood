@@ -104,7 +104,7 @@ priv fn config_value(
 pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
     let b = empty_bindings()
     let errors = Vec.new<str>()
-    for name in ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git"] {
+    for name in ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git", "keys_space"] {
         let value = match config_value(cfg, name) {
             .Some(v) => v,
             .None => continue,
@@ -209,7 +209,7 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
 /// Build the per-map lookup tables once, after every map has been loaded,
 /// so `key_for` and `chords` do not scan and sort the whole table per call.
 priv fn Bindings.build_index(mut b: Bindings) {
-    for map in ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git"] {
+    for map in ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git", "keys_space"] {
         let keys: Map<fiveed.config.commands.Command, (str, u8)> = Map.new()
         let chords: Map<fiveed.config.commands.Command, Vec<(str, u8)>> = Map.new()
         for name in chain(map) {

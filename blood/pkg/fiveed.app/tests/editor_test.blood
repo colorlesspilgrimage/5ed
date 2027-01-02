@@ -97,7 +97,7 @@ test "editor: two panes golden" {
 test "editor: notepad mode golden" {
     provide { std.sys.Host } {
         let state = state_cfg("mode = \"notepad-like\";", "hello world", 5u64, Option.Some(0u64))?
-        state.mode = fiveed.app.state.EditMode.NotepadLike
+        state.edit_style = fiveed.app.state.EditStyle.NotepadLike
         let app = render(mut state, 40, 8)
         assert_golden("notepad.txt", app.text())
         // Selection background differs from the plain background.
@@ -235,11 +235,30 @@ test "editor: line numbers can be turned off" {
 
 test "editor: notepad cursor is distinct" {
     let state = state_cfg("mode = \"notepad-like\";", "hello world", 5u64, Option.Some(0u64))?
-    state.mode = fiveed.app.state.EditMode.NotepadLike
+    state.edit_style = fiveed.app.state.EditStyle.NotepadLike
     let app = render(mut state, 40, 8)
     // Cursor at the space after "hello" (grid col 11, row 2) is reverse.
     let attr = terminal.cell_style(app.rt.grid, 11u64, 2u64).attr.bits
     assert (attr & ui.tokens.ATTR_REVERSE) != 0u16
+}
+
+test "editor: insert mode status and bar cursor" {
+    provide { std.sys.Host } {
+        let state = state_with("hello", 5u64, Option.None)?
+        let app = render(mut state, 40, 8)
+        assert app.contains("5ed [command]")
+        assert fiveed.app.draw.status_left(state) == "5ed [command]"
+        let cur_attr = terminal.cell_style(app.rt.grid, 11u64, 2u64).attr.bits
+        assert (cur_attr & ui.tokens.ATTR_REVERSE) != 0u16
+        // Insert mode: status marker changes and the cursor is a bar, not a block.
+        state.edit_mode = fiveed.app.state.EditMode.Insert
+        let ins = render(mut state, 40, 8)
+        assert ins.contains("5ed [insert]")
+        assert fiveed.app.draw.status_left(state) == "5ed [insert]"
+        let bar = terminal.cell_style(ins.rt.grid, 11u64, 2u64).attr.bits
+        assert (bar & ui.tokens.ATTR_UNDERLINE) != 0u16
+        assert (bar & ui.tokens.ATTR_REVERSE) == 0u16
+    }
 }
 
 test "editor: dirty buffer marks the title" {

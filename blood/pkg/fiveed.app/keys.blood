@@ -316,7 +316,9 @@ pub fn map_for(s: fiveed.app.state.State) -> str {
         .Prompt => "keys_global".clone(),
         .Build => "keys_file".clone(),
         .Editor => {
-            if is_code_buffer(s) {
+            if s.space_pending {
+                "keys_space".clone()
+            } else if is_code_buffer(s) {
                 "keys_code".clone()
             } else {
                 "keys_file".clone()
@@ -1805,7 +1807,7 @@ priv fn paste_apply(mut s: fiveed.app.state.State, kind: u64, indents: bool) -> 
     if !handled {
         let range = match fiveed.core.buffer.View.selection(view) {
             .Some(r) => {
-                if s.mode is .NotepadLike { r } else { (pos, pos) }
+                if s.edit_style is .NotepadLike { r } else { (pos, pos) }
             }
             .None => (pos, pos),
         }
@@ -2411,11 +2413,11 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
 
         // --- mode ------------------------------------------------------------
         .SetModeToNotepadLike => {
-            s.mode = fiveed.app.state.EditMode.NotepadLike
+            s.edit_style = fiveed.app.state.EditStyle.NotepadLike
             tui.Action.Redraw
         }
         .SetModeToOriginal => {
-            s.mode = fiveed.app.state.EditMode.Fiveed
+            s.edit_style = fiveed.app.state.EditStyle.Fiveed
             tui.Action.Redraw
         }
 
@@ -3334,12 +3336,111 @@ pub fn type_text(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Actio
     }
 }
 
+/// True when `ev` is a plain Enter press (no Control or Alt).
+priv fn plain_enter(ev: terminal.Event) -> bool {
+    match ev {
+        .Key { code, mods, kind, key: _, us_key: _ } => {
+            kind != terminal.KEY_RELEASE
+                && code == terminal.KEY_ENTER
+                && (mods & (terminal.MOD_CTRL | terminal.MOD_ALT)) == 0u8
+        }
+        _ => false,
+    }
+}
+
+/// True when `ev` is a plain Escape press.
+priv fn plain_escape(ev: terminal.Event) -> bool {
+    match ev {
+        .Key { code, mods, kind, key: _, us_key: _ } => {
+            kind != terminal.KEY_RELEASE
+                && code == terminal.KEY_ESCAPE
+                && (mods & (terminal.MOD_CTRL | terminal.MOD_ALT)) == 0u8
+        }
+        _ => false,
+    }
+}
+
+/// True when `ev` is an unmodified Space press.
+priv fn plain_space(ev: terminal.Event) -> bool {
+    match ev {
+        .Key { code, mods, kind, key: _, us_key: _ } => {
+            kind != terminal.KEY_RELEASE && code == 32u32 && mods == 0u8
+        }
+        _ => false,
+    }
+}
+
+/// No editor pane is read-only in the Blood shell yet (`*messages*` and the
+/// build output live in the build panel, whose `handle_key` owns Return), so
+/// Command-mode Enter always enters Insert mode here; a read-only pane would
+/// keep its `if_read_only_goto_position` binding instead.
+priv fn active_read_only(s: fiveed.app.state.State) -> bool {
+    let _ = s
+    false
+}
+
 pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (bool, tui.Action) {
     // An interactive multi-paste owns the keyboard until Return/Escape.
     if s.multi_paste is .Some(_) {
         let pair = multi_paste_key(mut s, ev)
         let action = if pair.1 { tui.Action.Redraw } else { tui.Action.None }
         return (pair.0, action)
+    }
+    // Mode gating applies only to Editor focus; leaving the editor cancels a
+    // pending space leader.
+    if s.focus is fiveed.app.state.Focus.Editor {
+        if s.edit_mode is fiveed.app.state.EditMode.Command {
+            if s.space_pending {
+                s.space_pending = false
+                if plain_escape(ev) {
+                    return (true, tui.Action.Redraw)
+                }
+                match key_name_for(s, ev) {
+                    .Some(pair) => {
+                        let name = pair.0
+                        let mods = pair.1
+                        match fiveed.config.bindings.Bindings.resolve(
+                            s.bindings,
+                            "keys_space",
+                            name,
+                            mods,
+                        ) {
+                            .Some(cmd) => {
+                                if s.macro_recording && !is_macro_command(cmd) {
+                                    s.keyboard.push(name_of(cmd))
+                                }
+                                s.last_key = name.clone()
+                                if cmd is fiveed.config.commands.Command.WriteTextInput
+                                    || cmd is fiveed.config.commands.Command.WriteTextAndAutoIndent {
+                                    return (true, type_text(mut s, ev))
+                                }
+                                return (true, apply(mut s, cmd))
+                            }
+                            .None => return (true, tui.Action.Redraw),
+                        }
+                    }
+                    .None => return (true, tui.Action.Redraw),
+                }
+            }
+            if plain_enter(ev) && !active_read_only(s) {
+                s.edit_mode = fiveed.app.state.EditMode.Insert
+                s.space_pending = false
+                return (true, tui.Action.Redraw)
+            }
+            if plain_space(ev) {
+                s.space_pending = true
+                return (true, tui.Action.Redraw)
+            }
+        } else {
+            // Insert mode: Escape returns to Command mode.
+            if plain_escape(ev) {
+                s.edit_mode = fiveed.app.state.EditMode.Command
+                s.space_pending = false
+                return (true, tui.Action.Redraw)
+            }
+        }
+    } else {
+        s.space_pending = false
     }
     match key_name_for(s, ev) {
         .Some(pair) => {
@@ -3358,9 +3459,11 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
                     (true, apply(mut s, cmd))
                 }
                 .None => {
-                    // Always-bound text input: an unbound printable key in the
-                    // editor writes itself into the buffer.
-                    if s.focus is fiveed.app.state.Focus.Editor && typed_scalar(ev) is .Some(_) {
+                    // Always-bound text input: an unbound printable key in
+                    // insert mode writes itself into the buffer.
+                    if s.focus is fiveed.app.state.Focus.Editor
+                        && s.edit_mode is fiveed.app.state.EditMode.Insert
+                        && typed_scalar(ev) is .Some(_) {
                         (true, type_text(mut s, ev))
                     } else {
                         (false, tui.Action.None)
@@ -3369,8 +3472,11 @@ pub fn on_key_matched(mut s: fiveed.app.state.State, ev: terminal.Event) -> (boo
             }
         }
         .None => {
-            // Characters with no key name (non-US layouts, emoji) still type.
-            if s.focus is fiveed.app.state.Focus.Editor && typed_scalar(ev) is .Some(_) {
+            // Characters with no key name (non-US layouts, emoji) still type
+            // in insert mode.
+            if s.focus is fiveed.app.state.Focus.Editor
+                && s.edit_mode is fiveed.app.state.EditMode.Insert
+                && typed_scalar(ev) is .Some(_) {
                 (true, type_text(mut s, ev))
             } else {
                 (false, tui.Action.None)

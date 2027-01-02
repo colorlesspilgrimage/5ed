@@ -184,6 +184,7 @@ priv fn cell_style(
     mark_local: Option<u64>,
     has_cursor: bool,
     cursor_local: u64,
+    insert: bool,
     pos: u64,
 ) -> tui.Style {
     let st = tui.Style {
@@ -212,7 +213,13 @@ priv fn cell_style(
         }
     }
     if has_cursor && cursor_local == pos {
-        st.reverse = true
+        if insert {
+            // Insert mode: a thin bar under the cell in the accent colour.
+            st.underline = true
+            st.foreground = th.accent.foreground
+        } else {
+            st.reverse = true
+        }
     }
     st
 }
@@ -224,6 +231,7 @@ priv fn render_row(
     row: fiveed.core.text.Row,
     cursor_local: u64,
     has_cursor: bool,
+    insert: bool,
     mark_local: Option<u64>,
     sel_local: Option<(u64, u64)>,
     notepad: bool,
@@ -266,14 +274,14 @@ priv fn render_row(
             }
             if col + w > left && col < view_end {
                 if col >= left && col + w <= view_end {
-                    let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, pos)
+                    let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, insert, pos)
                     v.span(glyph, st)
                     painted = true
                 } else if b == 9u8 {
                     let start_col = if col < left { left } else { col }
                     let end_col = if col + w > view_end { view_end } else { col + w }
                     if end_col > start_col {
-                        let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, pos)
+                        let st = cell_style(th, line_bg, notepad, sel_local, mark_local, has_cursor, cursor_local, insert, pos)
                         v.span(spaces(end_col - start_col), st)
                         painted = true
                     }
@@ -308,7 +316,12 @@ priv fn render_row(
                     st.underline = true
                 }
                 if at_end {
-                    st.reverse = true
+                    if insert {
+                        st.underline = true
+                        st.foreground = th.accent.foreground
+                    } else {
+                        st.reverse = true
+                    }
                 }
                 v.span(" ", st)
                 painted = true
@@ -360,7 +373,8 @@ priv fn draw_pane_body(
     }
     let th = v.theme()
     let active = ix == fiveed.app.state.State.active_index(s)
-    let notepad = s.mode is fiveed.app.state.EditMode.NotepadLike
+    let notepad = s.edit_style is fiveed.app.state.EditStyle.NotepadLike
+    let insert = active && s.edit_mode is fiveed.app.state.EditMode.Insert
     let b = pane.doc.buffer
     let line_count = b.line_count()
     let cursor_row = pane.cursor_row()
@@ -508,6 +522,7 @@ priv fn draw_pane_body(
                 row,
                 cur_local,
                 has_cursor,
+                insert,
                 mark_local,
                 sel_local,
                 notepad,

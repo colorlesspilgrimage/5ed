@@ -334,6 +334,44 @@ test "keys: map_for follows focus and treat_as_code" {
     }
 }
 
+test "keys: keys_space resolves through route with modifiers" {
+    provide { std.sys.SystemFs } {
+        let state = fiveed.app.state.State.new(shipped_config()?)
+        assert fiveed.app.keys.map_for(state) == "keys_file"
+        state.space_pending = true
+        assert fiveed.app.keys.map_for(state) == "keys_space"
+        assert is_cmd(
+            fiveed.app.keys.route(state, "F", 0u8),
+            fiveed.config.commands.Command.InteractiveOpen,
+        )
+        assert is_cmd(
+            fiveed.app.keys.route(state, "ForwardSlash", 0u8),
+            fiveed.config.commands.Command.Search,
+        )
+        assert is_cmd(
+            fiveed.app.keys.route(state, "S", 0u8),
+            fiveed.config.commands.Command.Save,
+        )
+        assert is_cmd(
+            fiveed.app.keys.route(state, "W", 0u8),
+            fiveed.config.commands.Command.ChangeActivePanel,
+        )
+        // keys_space has no fallback map: an unbound modifier chord misses.
+        assert fiveed.app.keys.route(state, "F", fiveed.config.bindings.CONTROL) is .None
+        // A non-editor focus never uses keys_space.
+        state.focus = fiveed.app.state.Focus.Git
+        assert fiveed.app.keys.map_for(state) == "keys_git"
+        assert fiveed.app.keys.route(state, "F", 0u8) is .None
+        state.focus = fiveed.app.state.Focus.Editor
+        state.space_pending = false
+        assert fiveed.app.keys.map_for(state) == "keys_file"
+        assert is_cmd(
+            fiveed.app.keys.route(state, "S", fiveed.config.bindings.CONTROL),
+            fiveed.config.commands.Command.Save,
+        )
+    }
+}
+
 test "keys: shipped bindings resolve documented commands" {
     provide { std.sys.SystemFs } {
         let config = shipped_config()?
@@ -342,7 +380,7 @@ test "keys: shipped bindings resolve documented commands" {
         assert loaded.1.len() == 0u64
 
         // Every chord the shipped maps expose resolves back to its command.
-        let maps = ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git"]
+        let maps = ["keys_global", "keys_file", "keys_code", "keys_agent", "keys_git", "keys_space"]
         let total: u64 = 0u64
         for map in maps {
             for entry in fiveed.config.commands.COMMANDS {
@@ -770,9 +808,9 @@ test "keys: save, prompt, lister and panel commands" {
         // Modes.
         let mode = keys_empty_state()?
         let _ = fiveed.app.keys.apply(mut mode, fiveed.config.commands.Command.SetModeToNotepadLike)
-        assert mode.mode is .NotepadLike
+        assert mode.edit_style is .NotepadLike
         let _ = fiveed.app.keys.apply(mut mode, fiveed.config.commands.Command.SetModeToOriginal)
-        assert mode.mode is .Fiveed
+        assert mode.edit_style is .Fiveed
 
         // New buffer command.
         let nb = keys_empty_state()?

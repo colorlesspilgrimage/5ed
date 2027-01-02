@@ -63,4 +63,4 @@ test "app: Exit5ed command quits" {
 
 /// Golden frame for a fresh 40x8 shell: panel title row, the panel border row,
 /// four empty body rows, the message line and the status bar.
-const GOLDEN_EMPTY: str = " *scratch*\n ──────────────────────────────────────\n\n\n\n\n\n 5ed                         Ln 1 Col 1"
+const GOLDEN_EMPTY: str = " *scratch*\n ──────────────────────────────────────\n\n\n\n\n\n 5ed [command]               Ln 1 Col 1"

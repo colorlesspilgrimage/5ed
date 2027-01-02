@@ -156,3 +156,27 @@ Works in a buffer whose file extension is in `treat_as_code`. It also has everyt
 | `Alt+2` | `open_matching_file_cpp` | If the current file is a *.cpp or *.h, attempts to open the corresponding *.h or *.cpp file in the other view. |
 | `Control+0` | `write_zero_struct` | At the cursor, insert a ' = {};'. |
 | `Control+W` | `jump_to_definition_at_cursor` | Jump to the first definition in the code index matching an identifier at the cursor |
+
+## Space leader map (`keys_space`)
+
+Works in command mode after pressing `Space`: the next key runs the command in this map.
+
+| Key | Command | What it does |
+| --- | --- | --- |
+| `F` | `interactive_open` | Interactively opens a file. |
+| `N` | `interactive_new` | Interactively creates a new file. |
+| `B` | `interactive_switch_buffer` | Interactively switch to an open buffer. |
+| `K` | `interactive_kill_buffer` | Interactively kill an open buffer. |
+| `G` | `git_open` | Opens the git panel for the repository that holds the file you are editing (or the project directory), in a panel on the right: boxes for the status, files, branches, commits and stashes, and the diff or log of the selected line. j and k move, Tab and 1 to 5 change box, Enter opens a file, R reads the repository again, ? lists the keys and q closes it. Used in the panel, it closes it. |
+| `S` | `save` | Saves the current buffer. |
+| `A` | `save_all_dirty_buffers` | Saves all buffers marked dirty (showing the '*' indicator). |
+| `X` | `command_lister` | Opens an interactive list of all registered commands. |
+| `ForwardSlash` | `search` | Begins an incremental search down through the current buffer for a user specified string. |
+| `R` | `query_replace` | Queries the user for two strings, and incrementally replaces every occurrence of the first string with the second string. |
+| `L` | `goto_line` | Queries the user for a number, and jumps the cursor to the corresponding line. |
+| `P` | `project_command_lister` | Open a lister of all commands in the currently loaded project. |
+| `T` | `agent_open` | Opens an interactive list of the agents in config.5ed and starts the one you choose in a panel on the right. An agent that is already running is shown again, not started twice. |
+| `V` | `open_panel_vsplit` | Create a new panel by vertically splitting the active panel. |
+| `H` | `open_panel_hsplit` | Create a new panel by horizontally splitting the active panel. |
+| `W` | `change_active_panel` | Change the currently active panel, moving to the panel with the next highest view_id. |
+| `E` | `execute_any_cli` | Queries for an output buffer name and system command, runs the system command as a CLI and prints the output to the specified buffer. |
