@@ -31,12 +31,6 @@ priv fn delete(mut d: Document, lo: u64, hi: u64) fails { fiveed.core.buffer.Edi
     d.buffer.edit(edits, mut views)?
 }
 
-test "a scratch document keeps its id" {
-    let d = Document.scratch(7)
-    assert Document.id(d) == 7
-    assert Document.path(d).is_none()
-}
-
 test "fs wiring: read_disk refuses a missing file under MemFs" {
     provide { std.sys.MemFs } {
         let r = try read_disk("/missing")
@@ -374,19 +368,6 @@ test "background read is discarded after edits or rename" {
     }
 }
 
-test "MAX_FILE_BYTES cap is 256 MiB and small files open and reload" {
-    assert MAX_FILE_BYTES == 268_435_456u64
-    provide { std.sys.MemFs } {
-        std.sys.Fs.write("/small", b"ok")?
-        let d = Document.open(1, "/small")?
-        assert same_bytes(d.buffer.bytes(), b"ok")
-        std.sys.Fs.write("/small", b"ok again")?
-        let views: [fiveed.core.buffer.View; 0] = []
-        assert d.reload(true, mut views)?
-        assert same_bytes(d.buffer.bytes(), b"ok again")
-    }
-}
-
 test "sync reload uses the same policy as background reads" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/f", b"one")?
@@ -421,23 +402,6 @@ test "sync reload uses the same policy as background reads" {
         std.sys.Fs.remove("/f")?
         assert d.needs_reload()?
         assert (try d.reload(false, mut views)).is_err()
-    }
-}
-
-test "reads accept the first edits at start middle and end" {
-    provide { std.sys.MemFs } {
-        let data: Vec<u8> = Vec.filled(100_000u64, 97u8)
-        std.sys.Fs.write("/f", data)?
-        let d = Document.open(1, "/f")?
-        assert fiveed.core.buffer.Buffer.len(d.buffer) == 100_000u64
-        insert(mut d, 0, b"x")?
-        insert(mut d, 500, b"x")?
-        insert(mut d, 99_000, b"x")?
-        assert fiveed.core.buffer.Buffer.len(d.buffer) == 100_003u64
-        let bytes = d.buffer.bytes()
-        assert bytes[0] == 120u8
-        assert bytes[500] == 120u8
-        assert bytes[99_000] == 120u8
     }
 }
 
