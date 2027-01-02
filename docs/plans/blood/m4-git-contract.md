@@ -113,3 +113,62 @@ pinned `v0.0.30` commit; no `crates/` file was touched.
   because Blood has no `RangeInclusive` value type.
 - Do not edit `docs/plans/blood/upstream-gaps.md` from this stream; report new gaps
   in the M4.0 report.
+
+## M4 follow-up: reads on `pkg/git` + `pkg/diff`
+
+The parity probe's exact cases now go through the first-party libraries; every
+guard is fail-closed (`Option.None` / `false`) so the bounded porcelain runner
+still runs and output/error text stay identical on every input. Shared helpers
+live in `fiveed.git.pkgread`; parity tests in
+`pkg/fiveed.git/tests/parity_reads_test.blood` assert both the pkg path and the
+fallbacks (isolated `HOME`/`GIT_CONFIG_*`).
+
+Moved to `pkg/git` + `pkg/diff`:
+
+- **Diff previews** (`repo.pkg_diff_change`): tree↔index (`diff_tree_to_index`),
+  index↔worktree (`diff_index_to_worktree`), untracked-file previews, and commit
+  file diffs, rendered with `git.diff.format_file_patch` (3 lines of context,
+  `--no-ext-diff --no-textconv --no-color --no-renames` semantics).
+- **Log walk** (`history.pkg_log`, `pkg_oneline`): linear non-graph commit list,
+  parents, messages, `%D` decorations (reconstructed by `collect_decorations`
+  from `list_refs`), short hashes, and the `--oneline` branch/remote/tag preview.
+- **Commit reads** (`history.pkg_commit_files`, `pkg_commit_file_diff`,
+  `pkg_commit_message`): `diff_tree_to_index`, blob diffs and raw commit message.
+- **Refs** (`refs.pkg_read`): `head_branch`, `list_refs` for heads/remotes/tags,
+  `%(upstream:short)` / `%(upstream:track,nobracket)` / `%(upstream:remotename)`
+  / gone / ahead-behind via `git.rev` walks, relative dates (`relative_date`),
+  annotated vs lightweight tag dates, and remote names from the effective config.
+- **Op detection** (`ops.pkg_detect`): `MERGE_HEAD`/rebase/cherry-pick markers in
+  the gitdir, and superproject detection derived from the `/modules/` gitdir
+  rule (`pkg_superproject`).
+
+Stayed on the bounded porcelain runner (`std.sys.Process`):
+
+- **Writes** (stage/unstage/commit/rebase/branch/tag/remote/worktree/stash) —
+  unchanged, `pkg/git` is read-only.
+- **Reflog** (`git reflog`) — no `pkg/git` reflog reader.
+- **Graph log and merge-history log** (`--graph`, any commit with >1 parent) —
+  graph lanes and merge ordering are porcelain-only.
+- **Rename pairing** — `pkg/git` has no `-M` pairing; staged renames and rename
+  commits fall back (`commit_files_work` uses `diff-tree -M`).
+- **Split index, sparse index, reftable, non-UTF-8 paths** — `pkg/git` refuses
+  (`UnsupportedExtension 1818848875` / `1935960434`, `UnsupportedFormat`) or
+  decodes lossily; tracked diffs and status fall back. Untracked-file previews
+  and refs/log still use the pkg path because they do not read the index.
+- **Guarded config**: `[diff]` keys, `core.autocrlf/eol/safecrlf/attributesFile`,
+  `.gitattributes`, `core.abbrev != auto-7`, `i18n.logOutputEncoding`, `[color]`,
+  `log.decorate`, `[include]/[includeIf]`, `[extensions]`, repo-local `filter.*`,
+  shallow/grafts/replace refs, commit `encoding` headers, and `core.abbrev`
+  collisions or absent-object abbreviation extension (the patch formatter
+  hardcodes 7 digits).
+- **Linked worktrees, bare repos, unusual gitdir layouts** — `pkg_detect` and
+  superproject detection decline and `rev-parse --git-path
+  --show-superproject-working-tree` runs.
+
+New upstream gaps observed (for the M4 report, not edited here): no reflog
+reader; no decoration ordering helper for `%D`; `git.diff.format_file_patch`
+hardcodes the 7-hex abbreviation and has no mode-only/rename formatter;
+`diff_index_to_worktree` does not distinguish absent worktree blobs for
+abbreviation purposes; `git.refs.Ref` exposes no upstream-track/symref/date
+fields; no effective-config (system+global+local) reader; no gitdir-derived
+op-state or superproject helper.

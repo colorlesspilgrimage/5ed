@@ -1,0 +1,876 @@
+//! Shared parity helpers for the M4 read follow-up.
+//!
+//! `pkg/git` and `pkg/diff` replace the porcelain runner for the reads whose
+//! output the parity probe showed to be exact (docs/plans/blood/m4-git-contract.md).
+//! Everything in this namespace is fail-closed: a helper returns `Option.None`
+//! (or a guard returns `false`) whenever the repository or its configuration
+//! has something the first-party readers do not reproduce byte for byte
+//! (split index, sparse index, reftable, non-UTF-8 paths, `include` configs,
+//! `core.abbrev`, `i18n.logOutputEncoding`, diff config/attributes, ...), so
+//! the caller falls back to the bounded porcelain runner and the output and
+//! error text stay identical on every input.
+//!
+//! Kernel: fiveed.git.pkgread
+//! Test: blood/pkg/fiveed.git/tests/parity_reads_test.blood
+namespace fiveed.git.pkgread
+
+pub const SHORT_LEN: u64 = 7u64
+const MAX_CONFIG_BYTES: u64 = 1_048_576u64
+
+/// Whether `s` carries a U+FFFD replacement character (bytes EF BF BD), i.e.
+/// it was decoded from bytes that are not valid UTF-8.
+pub fn has_lossy(s: str) -> bool {
+    if s.len() < 3u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i + 3u64 <= s.len() {
+        if s.byte(i) == 239u8 && s.byte(i + 1u64) == 191u8 && s.byte(i + 2u64) == 189u8 {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+pub fn open_repo(root: str) -> Option<git.Repo> needs { std.sys.Fs } {
+    let opened: Option<git.Repo> = try {
+        Option.Some(git.open(root)?)
+    } catch {
+        _ => Option.None,
+    }
+    opened
+}
+
+pub fn open_store(repo: git.Repo) -> Option<git.object.Store> needs { std.sys.Fs } {
+    let store: Option<git.object.Store> = try {
+        Option.Some(git.object.Store.open(repo)?)
+    } catch {
+        _ => Option.None,
+    }
+    store
+}
+
+// ---------------------------------------------------------------------------
+// Commit subject and relative dates (git 2.56 formatting rules)
+// ---------------------------------------------------------------------------
+
+priv fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 13u8
+}
+
+priv fn trim_right_ws(s: str) -> str {
+    let end: u64 = s.len()
+    while end > 0u64 && is_ws(s.byte(end - 1u64)) {
+        end = end - 1u64
+    }
+    s[0u64..end].clone()
+}
+
+priv fn trim_left_ws(s: str) -> str {
+    let at: u64 = 0u64
+    while at < s.len() && is_ws(s.byte(at)) {
+        at = at + 1u64
+    }
+    s[at..].clone()
+}
+
+priv fn trim_ws(s: str) -> str {
+    trim_right_ws(trim_left_ws(s))
+}
+
+/// `%(contents:subject)`: the first paragraph, lines folded with one space,
+/// trailing whitespace stripped, leading whitespace of the first line kept.
+pub fn subject_of(message: str) -> str {
+    let out: str = ""
+    let started: bool = false
+    let lines: Vec<str> = message.lines()
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line: str = trim_right_ws(lines[i].clone())
+        if line.len() == 0u64 {
+            if started {
+                i = lines.len()
+            } else {
+                i = i + 1u64
+            }
+        } else {
+            started = true
+            if out.len() > 0u64 {
+                std.text.push(mut out, " ")
+            }
+            std.text.push(mut out, line.clone())
+            i = i + 1u64
+        }
+    }
+    out
+}
+
+priv fn plural_ago(n: u64, unit: str) -> str {
+    if n == 1u64 {
+        "${n} ${unit} ago"
+    } else {
+        "${n} ${unit}s ago"
+    }
+}
+
+/// `%(committerdate:relative)` / `%(creatordate:relative)` for a commit or
+/// tag timestamp at `now` (unix seconds), following git 2.56's
+/// `show_date_relative` (date.c) step by step: each unit rounds half up from
+/// the already-rounded smaller unit, weeks round `(days + 3) / 7`, months
+/// round `(days + 15) / 30`, years under 5 years use `(days * 24 + 365) /
+/// 730` whole months, and older dates use `(days + 183) / 365` years.
+pub fn relative_date(timestamp: i64, now: i64) -> str {
+    let diff: i64 = now - timestamp
+    if diff < 0i64 {
+        return "in the future"
+    }
+    if diff < 90i64 {
+        return plural_ago(diff.to_u64(), "second")
+    }
+    let minutes: i64 = (diff + 30i64) / 60i64
+    if minutes < 90i64 {
+        return plural_ago(minutes.to_u64(), "minute")
+    }
+    let hours: i64 = (minutes + 30i64) / 60i64
+    if hours < 36i64 {
+        return plural_ago(hours.to_u64(), "hour")
+    }
+    let days: i64 = (hours + 12i64) / 24i64
+    if days < 14i64 {
+        return plural_ago(days.to_u64(), "day")
+    }
+    if days < 70i64 {
+        return plural_ago(((days + 3i64) / 7i64).to_u64(), "week")
+    }
+    if days < 365i64 {
+        return plural_ago(((days + 15i64) / 30i64).to_u64(), "month")
+    }
+    if days < 1825i64 {
+        let totalmonths: i64 = (days * 24i64 + 365i64) / 730i64
+        let years: i64 = totalmonths / 12i64
+        let months: i64 = totalmonths % 12i64
+        if months > 0i64 {
+            let ys: str = if years == 1i64 { "1 year" } else { "${years} years" }
+            let ms: str = if months == 1i64 { "1 month" } else { "${months} months" }
+            return "${ys}, ${ms} ago"
+        }
+        return plural_ago(years.to_u64(), "year")
+    }
+    plural_ago(((days + 183i64) / 365i64).to_u64(), "year")
+}
+
+// ---------------------------------------------------------------------------
+// Config file (fail-closed parser: anything unexpected falls back)
+// ---------------------------------------------------------------------------
+
+pub struct ConfigEntry {
+    pub section: str,
+    pub sub: str,
+    pub key: str,
+    pub value: str
+}
+
+pub struct Config {
+    pub entries: Vec<ConfigEntry>
+}
+
+pub fn Config.empty() -> Config {
+    Config { entries: Vec.new() }
+}
+
+priv fn is_section_byte(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        || (b >= 48u8 && b <= 57u8) || b == 45u8
+}
+
+priv fn is_key_byte(b: u8) -> bool {
+    is_section_byte(b)
+}
+
+priv fn lower_ascii(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let c: u8 = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+        std.text.push_byte(mut out, c)
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn parse_section_header(inner: str) -> Option<(str, str)> {
+    let t: str = trim_ws(inner)
+    if t.len() == 0u64 {
+        return Option.None
+    }
+    let q: Option<u64> = std.text.find_sub_in(t, 0u64, t.len(), "\"")
+    let qat: u64 = match q {
+        .Some(i) => i,
+        .None => t.len(),
+    }
+    let name_raw: str = trim_right_ws(t[0u64..qat].clone())
+    if name_raw.len() == 0u64 {
+        return Option.None
+    }
+    let i: u64 = 0u64
+    while i < name_raw.len() {
+        if !is_section_byte(name_raw.byte(i)) {
+            // Legacy dotted `[section.sub]` headers are not written by git
+            // and their subsection case rules differ; fall back.
+            return Option.None
+        }
+        i = i + 1u64
+    }
+    let section: str = lower_ascii(name_raw.clone())
+    if qat == t.len() {
+        return Option.Some((section, ""))
+    }
+    let out: str = ""
+    let closed: bool = false
+    let j: u64 = qat + 1u64
+    while j < t.len() && !closed {
+        let c: u8 = t.byte(j)
+        if c == 34u8 {
+            closed = true
+            j = j + 1u64
+            while j < t.len() {
+                if t.byte(j) != 32u8 && t.byte(j) != 9u8 {
+                    return Option.None
+                }
+                j = j + 1u64
+            }
+        } else if c == 92u8 {
+            if j + 1u64 >= t.len() {
+                return Option.None
+            }
+            let e: u8 = t.byte(j + 1u64)
+            if e == 10u8 || e == 0u8 {
+                return Option.None
+            }
+            std.text.push_byte(mut out, e)
+            j = j + 2u64
+        } else if c == 10u8 || c == 0u8 {
+            return Option.None
+        } else {
+            std.text.push_byte(mut out, c)
+            j = j + 1u64
+        }
+    }
+    if !closed {
+        return Option.None
+    }
+    Option.Some((section, out))
+}
+
+priv fn parse_value(raw: str) -> Option<str> {
+    let out: str = ""
+    let keep_len: u64 = 0u64
+    let quoted_tail: bool = false
+    let n: u64 = raw.len()
+    let i0: u64 = 0u64
+    let i: u64 = i0
+    while i < n && (raw.byte(i) == 32u8 || raw.byte(i) == 9u8) {
+        i = i + 1u64
+    }
+    let in_quote: bool = false
+    while i < n {
+        let c: u8 = raw.byte(i)
+        if c == 34u8 {
+            in_quote = !in_quote
+            if !in_quote {
+                quoted_tail = true
+                keep_len = out.len()
+            }
+            i = i + 1u64
+        } else if c == 92u8 {
+            if i + 1u64 >= n {
+                return Option.None
+            }
+            let e: u8 = raw.byte(i + 1u64)
+            if e == 110u8 {
+                std.text.push_byte(mut out, 10u8)
+            } else if e == 116u8 {
+                std.text.push_byte(mut out, 9u8)
+            } else if e == 98u8 {
+                std.text.push_byte(mut out, 8u8)
+            } else if e == 92u8 {
+                std.text.push_byte(mut out, 92u8)
+            } else if e == 34u8 {
+                std.text.push_byte(mut out, 34u8)
+            } else {
+                return Option.None
+            }
+            if !in_quote {
+                quoted_tail = false
+            }
+            i = i + 2u64
+        } else if !in_quote && (c == 35u8 || c == 59u8) {
+            i = n
+        } else {
+            std.text.push_byte(mut out, c)
+            if !in_quote && c != 32u8 && c != 9u8 {
+                quoted_tail = false
+            }
+            i = i + 1u64
+        }
+    }
+    if in_quote {
+        return Option.None
+    }
+    if quoted_tail {
+        Option.Some(out[0u64..keep_len].clone())
+    } else {
+        Option.Some(trim_right_ws(out.clone()))
+    }
+}
+
+/// Reads one config file. Missing file = empty config; unreadable or
+/// unparseable = `None`.
+priv fn read_config_file(path: str) -> Option<Config> needs { std.sys.Fs } {
+    let raw_opt: Option<std.bytes.Bytes> = try {
+        Option.Some(std.sys.Fs.read_regular_bounded(path, MAX_CONFIG_BYTES)?)
+    } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return Option.Some(Config.empty()),
+        std.sys.IoError { kind: std.sys.IoKind.NotDir, .. } => return Option.Some(Config.empty()),
+        _ => return Option.None,
+    }
+    let raw: std.bytes.Bytes = match raw_opt {
+        .Some(b) => b,
+        .None => return Option.Some(Config.empty()),
+    }
+    let text: str = std.text.from_utf8_lossy(raw.view_of())
+    if has_lossy(text.clone()) {
+        return Option.None
+    }
+    parse_config_text(text)
+}
+
+/// Reads the repository's local config file (the common one). `None` when it
+/// cannot be read or contains anything this parser does not reproduce exactly.
+pub fn read_config(repo: git.Repo) -> Option<Config> needs { std.sys.Fs } {
+    read_config_file(std.path.join(repo.common_dir, "config"))
+}
+
+/// Reads one config file by path (`None` when unreadable or unparseable).
+pub fn read_config_at(path: str) -> Option<Config> needs { std.sys.Fs } {
+    read_config_file(path)
+}
+
+priv fn append_entries(
+    move out: Vec<ConfigEntry>,
+    parsed: Config,
+) -> Vec<ConfigEntry> {
+    let i: u64 = 0u64
+    while i < parsed.entries.len() {
+        out.push(parsed.entries[i].clone())
+        i = i + 1u64
+    }
+    out
+}
+
+/// Appends one config file's entries to `out`; `None` when the file cannot be
+/// read or parsed.
+priv fn load_config_file(
+    move out: Vec<ConfigEntry>,
+    path: str,
+) -> Option<Vec<ConfigEntry>> needs { std.sys.Fs } {
+    let parsed_opt: Option<Config> = read_config_file(path)
+    let parsed: Config = match parsed_opt {
+        .Some(c) => c,
+        .None => return Option.None,
+    }
+    Option.Some(append_entries(out, parsed))
+}
+
+/// Reads the config git itself would merge: system, global (per
+/// `GIT_CONFIG_NOSYSTEM` / `GIT_CONFIG_SYSTEM` / `GIT_CONFIG_GLOBAL`, XDG and
+/// `~/.gitconfig`), then the repository's local config. Entries are in git's
+/// precedence order so `config_get` (last wins) matches `git config`.
+/// `None` when any file is unreadable or unparseable.
+pub fn read_effective_config(repo: git.Repo) -> Option<Config> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<ConfigEntry> = Vec.new()
+    let nosystem: bool = match std.sys.Env.var("GIT_CONFIG_NOSYSTEM") {
+        .Some(v) => v.len() > 0u64 && v != "0" && v != "false",
+        .None => false,
+    }
+    if !nosystem {
+        let sys_path: str = match std.sys.Env.var("GIT_CONFIG_SYSTEM") {
+            .Some(v) => v,
+            .None => "/etc/gitconfig",
+        }
+        if sys_path.len() > 0u64 {
+            match load_config_file(out, sys_path) {
+                .Some(next) => out = next,
+                .None => return Option.None,
+            }
+        }
+    }
+    let global_override: Option<str> = std.sys.Env.var("GIT_CONFIG_GLOBAL")
+    match global_override {
+        .Some(path) => {
+            if path.len() > 0u64 {
+                match load_config_file(out, path) {
+                    .Some(next) => out = next,
+                    .None => return Option.None,
+                }
+            }
+        },
+        .None => {
+            let home_opt: Option<str> = std.sys.Env.var("HOME")
+            let xdg: Option<str> = std.sys.Env.var("XDG_CONFIG_HOME")
+            match xdg {
+                .Some(dir) => {
+                    if dir.len() > 0u64 {
+                        match load_config_file(out, "${dir}/git/config") {
+                            .Some(next) => out = next,
+                            .None => return Option.None,
+                        }
+                    }
+                },
+                .None => {
+                    match home_opt {
+                        .Some(home) => {
+                            if home.len() > 0u64 {
+                                match load_config_file(out, "${home}/.config/git/config") {
+                                    .Some(next) => out = next,
+                                    .None => return Option.None,
+                                }
+                            }
+                        },
+                        .None => (),
+                    }
+                },
+            }
+            match home_opt {
+                .Some(home) => {
+                    if home.len() > 0u64 {
+                        match load_config_file(out, "${home}/.gitconfig") {
+                            .Some(next) => out = next,
+                            .None => return Option.None,
+                        }
+                    }
+                },
+                .None => (),
+            }
+        },
+    }
+    match load_config_file(out, std.path.join(repo.common_dir, "config")) {
+        .Some(next) => out = next,
+        .None => return Option.None,
+    }
+    Option.Some(Config { entries: out })
+}
+
+pub fn parse_config_text(text: str) -> Option<Config> {
+    let cfg: Config = Config.empty()
+    let phys: Vec<str> = text.lines()
+    let i: u64 = 0u64
+    let section: str = ""
+    let sub: str = ""
+    while i < phys.len() {
+        let line: str = trim_left_ws(phys[i].clone())
+        let trimmed: str = trim_right_ws(line.clone())
+        i = i + 1u64
+        if trimmed.len() == 0u64 {
+            continue
+        }
+        let first: u8 = trimmed.byte(0u64)
+        if first == 35u8 || first == 59u8 {
+            continue
+        }
+        // Line continuation: join the next physical line.
+        let logical: str = trimmed.clone()
+        if logical.byte(logical.len() - 1u64) == 92u8 {
+            if i >= phys.len() {
+                return Option.None
+            }
+            let next: str = trim_left_ws(phys[i].clone())
+            i = i + 1u64
+            logical = "${logical[0u64..logical.len() - 1u64]}${next}"
+        }
+        if first == 91u8 {
+            if logical.len() < 2u64 || logical.byte(logical.len() - 1u64) != 93u8 {
+                return Option.None
+            }
+            let inner: str = logical[1u64..logical.len() - 1u64].clone()
+            match parse_section_header(inner) {
+                .Some(parsed) => {
+                    section = parsed.0
+                    sub = parsed.1
+                },
+                .None => return Option.None,
+            }
+        } else {
+            let eq: Option<u64> = std.text.find_sub_in(logical, 0u64, logical.len(), "=")
+            let key_raw: str = match eq {
+                .Some(at) => logical[0u64..at].clone(),
+                .None => logical.clone(),
+            }
+            let val_raw: str = match eq {
+                .Some(at) => logical[at + 1u64..].clone(),
+                .None => "",
+            }
+            let key_t: str = trim_right_ws(key_raw.clone())
+            if key_t.len() == 0u64 {
+                return Option.None
+            }
+            let k: u64 = 0u64
+            while k < key_t.len() {
+                if !is_key_byte(key_t.byte(k)) {
+                    return Option.None
+                }
+                k = k + 1u64
+            }
+            let value: str = match parse_value(val_raw) {
+                .Some(v) => v,
+                .None => return Option.None,
+            }
+            cfg.entries.push(ConfigEntry {
+                section: section.clone(),
+                sub: sub.clone(),
+                key: lower_ascii(key_t.clone()),
+                value,
+            })
+        }
+    }
+    Option.Some(cfg)
+}
+
+/// Last value wins, as in git config.
+pub fn config_get(cfg: Config, section: str, sub: str, key: str) -> Option<str> {
+    let found: Option<str> = Option.None
+    for e in cfg.entries {
+        if e.section == section && e.sub == sub && e.key == key {
+            found = Option.Some(e.value.clone())
+        }
+    }
+    found
+}
+
+/// Config entries that change the formatting of the pkg/git reads: include
+/// sections, `core.abbrev`, `i18n.logOutputEncoding`.
+pub fn Config.ok_common(cfg: Config) -> bool {
+    for e in cfg.entries {
+        if e.section == "include" || e.section == "includeif" {
+            return false
+        }
+        if e.section == "color" {
+            return false
+        }
+        if e.section == "core" && e.key == "abbrev" {
+            return false
+        }
+        if e.section == "i18n" && e.key == "logoutputencoding" {
+            return false
+        }
+        if e.section == "log" && e.key == "decorate" {
+            return false
+        }
+        if e.section == "extensions" {
+            return false
+        }
+    }
+    true
+}
+
+/// Extra config entries that change diff output: `[diff]` keys and drivers,
+/// CRLF conversion, custom attributes file.
+pub fn Config.ok_diff(cfg: Config) -> bool {
+    if !cfg.ok_common() {
+        return false
+    }
+    for e in cfg.entries {
+        if e.section == "diff" {
+            return false
+        }
+        if e.section == "core" {
+            if e.key == "autocrlf" || e.key == "eol" || e.key == "safecrlf" || e.key == "attributesfile" {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Whether any `.gitattributes` (worktree, `.git/info`, or the user's global
+/// attributes file) could change how git diffs `path`.
+pub fn attributes_present(repo: git.Repo, path: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if exists_regular(std.path.join(repo.root, ".gitattributes")) {
+        return true
+    }
+    if exists_regular(std.path.join(repo.common_dir, "info/attributes")) {
+        return true
+    }
+    // Parent directories of `path`.
+    let at: u64 = 0u64
+    while at < path.len() {
+        let hit: Option<u64> = std.text.find_sub_in(path, at, path.len(), "/")
+        match hit {
+            .Some(slash) => {
+                let dir: str = path[0u64..slash].clone()
+                if exists_regular(std.path.join(repo.root, "${dir}/.gitattributes")) {
+                    return true
+                }
+                at = slash + 1u64
+            },
+            .None => at = path.len(),
+        }
+    }
+    // Global attributes file: $XDG_CONFIG_HOME/git/attributes or
+    // ~/.config/git/attributes.
+    let xdg: Option<str> = std.sys.Env.var("XDG_CONFIG_HOME")
+    match xdg {
+        .Some(dir) => {
+            if dir.len() > 0u64 && exists_regular("${dir}/git/attributes") {
+                return true
+            }
+        },
+        .None => (),
+    }
+    let home: Option<str> = std.sys.Env.var("HOME")
+    match home {
+        .Some(dir) => {
+            if dir.len() > 0u64 && exists_regular("${dir}/.config/git/attributes") {
+                return true
+            }
+        },
+        .None => (),
+    }
+    false
+}
+
+pub fn exists_regular(path: str) -> bool needs { std.sys.Fs } {
+    let present: bool = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        _ => false,
+    }
+    present
+}
+
+// ---------------------------------------------------------------------------
+// Small git helpers shared by the read paths
+// ---------------------------------------------------------------------------
+
+/// Resolves `spec` to a commit, returning the commit object. `None` on any
+/// resolution or parse failure (caller falls back to porcelain).
+pub fn resolve_commit(
+    repo: git.Repo,
+    mut store: git.object.Store,
+    spec: str,
+) -> Option<git.object.Commit> needs { std.sys.Fs } {
+    let commit: Option<git.object.Commit> = try {
+        let oid: git.Oid = git.rev.rev_parse(repo, mut store, spec)?
+        let peeled: (git.Oid, git.object.Commit) = store.peel_to_commit(oid)?
+        Option.Some(peeled.1)
+    } catch {
+        _ => Option.None,
+    }
+    commit
+}
+
+/// Whether any commit reachable from `oid` has more than one parent. Ordering
+/// of merge commits can differ from `git log` when commit timestamps tie, so
+/// the log walks fall back to porcelain for merge history.
+pub fn has_merge(
+    mut store: git.object.Store,
+    oid: git.Oid,
+    limit: u64,
+) -> bool needs { std.sys.Fs } {
+    let walk: git.rev.Walk = git.rev.Walk.new(git.rev.WalkOptions {
+        max_count: limit,
+        max_visited: 1_000_000u64,
+    })
+    git.rev.Walk.push(mut walk, oid)
+    let entries: Vec<git.rev.Entry> = try {
+        git.rev.Walk.walk(walk, mut store)?
+    } catch {
+        _ => return true,
+    }
+    for e in entries {
+        if e.commit.parents.len() > 1u64 {
+            return true
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Abbreviated hashes (core.abbrev=auto)
+// ---------------------------------------------------------------------------
+
+const MAX_IDX_BYTES: u64 = 8_388_608u64
+
+/// Git's default abbreviation length (`core.abbrev=auto`) from the
+/// approximate object count (packed objects, as git counts them):
+/// `max(7, floor(msb(count) / 2) + 1)`. `None` when the packed object count
+/// cannot be determined exactly; the caller falls back to porcelain.
+pub fn abbrev_len(store: git.object.Store) -> Option<u64> needs { std.sys.Fs } {
+    if exists_regular(std.path.join(store.objects_dir, "info/alternates")) {
+        return Option.None
+    }
+    let packs_dir: str = std.path.join(store.objects_dir, "pack")
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(packs_dir.clone())?
+    } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return Option.Some(7u64),
+        std.sys.IoError { kind: std.sys.IoKind.NotDir, .. } => return Option.Some(7u64),
+        _ => return Option.None,
+    }
+    let total: u64 = 0u64
+    for de in entries {
+        if !std.text.ends_with(de.name, ".idx") {
+            continue
+        }
+        let path: str = std.path.join(packs_dir.clone(), de.name.clone())
+        let raw: std.bytes.Bytes = try {
+            std.sys.Fs.read_regular_bounded(path, MAX_IDX_BYTES)?
+        } catch {
+            _ => return Option.None,
+        }
+        let idx: git.pack.Index = try {
+            git.pack.parse_idx(store.format, raw.view_of())?
+        } catch {
+            _ => return Option.None,
+        }
+        total = total + idx.len()
+    }
+    let hex_len: u64 = store.format.hex_len()
+    if total == 0u64 {
+        return Option.Some(7u64)
+    }
+    let msb: u64 = 0u64
+    let c: u64 = total
+    while c > 1u64 {
+        c = c / 2u64
+        msb = msb + 1u64
+    }
+    let len: u64 = msb / 2u64 + 1u64
+    let out: u64 = if len < 7u64 {
+        7u64
+    } else if len > hex_len {
+        hex_len
+    } else {
+        len
+    }
+    Option.Some(out)
+}
+
+/// Unique abbreviation of `id` starting at `abbrev` hex digits, extending on
+/// collisions like git's `find_unique_abbrev`. `None` when it cannot be
+/// verified (caller falls back).
+pub fn unique_short(store: git.object.Store, id: git.Oid, abbrev: u64) -> Option<str> needs {
+    std.sys.Fs
+} {
+    let hex: str = id.to_hex()
+    let hex_len: u64 = hex.len()
+    let len: u64 = if abbrev < 4u64 { 4u64 } else if abbrev > hex_len { hex_len } else { abbrev }
+    let at: u64 = len
+    while at <= hex_len {
+        let cand: str = hex[0u64..at].clone()
+        let resolved: Option<git.Oid> = try {
+            Option.Some(store.resolve_prefix(cand.clone())?)
+        } catch {
+            git.Error.AmbiguousPrefix => Option.None,
+            _ => return Option.None,
+        }
+        match resolved {
+            .Some(got) => {
+                if got == id {
+                    return Option.Some(cand)
+                }
+                return Option.None
+            },
+            .None => (),
+        }
+        at = at + 1u64
+    }
+    Option.None
+}
+
+/// Whether `id` abbreviates to exactly `len` digits with no collision, as
+/// `pkg/diff.format_file_patch` hardcodes 7 digits.
+pub fn short_ok(store: git.object.Store, id: git.Oid, len: u64) -> bool needs { std.sys.Fs } {
+    match unique_short(store, id, len) {
+        .Some(s) => s.len() == len,
+        .None => false,
+    }
+}
+
+/// Like `short_ok`, but for an object that may not be stored yet (a worktree
+/// blob hashed in memory): when no stored object shares the prefix the
+/// abbreviation is unique too. Only a collision or an ambiguous prefix fails.
+pub fn short_ok_any(store: git.object.Store, id: git.Oid, len: u64) -> bool needs {
+    std.sys.Fs
+} {
+    let hex: str = id.to_hex()
+    if len < 4u64 || len > hex.len() {
+        return false
+    }
+    let cand: str = hex[0u64..len].clone()
+    let resolved: Option<git.Oid> = try {
+        Option.Some(store.resolve_prefix(cand.clone())?)
+    } catch {
+        git.Error.ObjectNotFound => return true,
+        git.Error.AmbiguousPrefix => return false,
+        _ => return false,
+    }
+    match resolved {
+        .Some(got) => got == id,
+        .None => false,
+    }
+}
+
+/// A path git would print unquoted in a diff header (plain printable ASCII,
+/// no double quote or backslash) and that decodes losslessly.
+pub fn plain_path(path: str) -> bool {
+    if path.len() == 0u64 || has_lossy(path.clone()) {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < path.len() {
+        let b: u8 = path.byte(i)
+        if b < 32u8 || b >= 127u8 || b == 34u8 || b == 92u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Whether history rewrites could change what git prints for a commit:
+/// shallow boundary, grafts, or replace refs.
+pub fn history_guards_ok(repo: git.Repo) -> bool needs { std.sys.Fs } {
+    if exists_regular(std.path.join(repo.common_dir, "shallow")) {
+        return false
+    }
+    if exists_regular(std.path.join(repo.common_dir, "info/grafts")) {
+        return false
+    }
+    let replaced: Option<Vec<git.refs.Ref>> = try {
+        Option.Some(git.refs.list_refs(repo, "refs/replace/")?)
+    } catch {
+        _ => Option.None,
+    }
+    match replaced {
+        .Some(list) => list.len() == 0u64,
+        .None => false,
+    }
+}
+
+/// Whether a raw commit object carries an `encoding` header (git re-encodes
+/// `%s` / `%B` for it; pkg/git does not).
+pub fn has_encoding_header(raw: [u8]) -> bool {
+    let text: str = std.text.from_utf8_lossy(raw)
+    for line in text.lines() {
+        if line.len() == 0u64 {
+            return false
+        }
+        if std.text.starts_with(line, "encoding ") {
+            return true
+        }
+    }
+    false
+}
