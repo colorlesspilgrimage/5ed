@@ -50,7 +50,7 @@ pub enum JobOutcome {
     BuildLine { line: str },
     BuildDone { code: i32 },
     BuildFailed { message: str },
-    Search { items: Vec<fiveed.app.listers.ListerItem> },
+    Search { items: Vec<fiveed.app.listers.ListerItem>, truncated: bool },
     Syntax { doc: u64, revision: u64, index: fiveed.syntax.index.Index },
     Disk { reads: Vec<(u64, fiveed.core.file.DiskRead)> },
     /// `project_reprint` finished: `ok` false carries the refusal or write
@@ -729,28 +729,47 @@ priv fn strip_cr(text: str) -> str {
     }
 }
 
+/// Most search hits one job returns; `run_search` stops and flags truncation.
+pub const MAX_SEARCH_HITS: u64 = 10_000u64
+/// Longest line snippet stored in a search hit's detail.
+pub const MAX_SEARCH_DETAIL_BYTES: u64 = 200u64
+
 /// Search the supplied document texts for `query`.
 fn run_search(query: str, docs: Vec<(u64, str, Vec<u8>)>) -> JobOutcome {
     let items = Vec.new<fiveed.app.listers.ListerItem>()
+    let truncated = false
     if query.len() == 0u64 {
-        return JobOutcome.Search { items }
+        return JobOutcome.Search { items, truncated }
     }
     for (id, name, bytes) in docs {
+        if truncated {
+            break
+        }
         let line_no = 1u64
         let start = 0u64
         let i = 0u64
         let n = bytes.len()
         while i <= n {
             if i == n || bytes[i] == 10u8 {
-                let line = line_text(bytes, start, i)
+                let line = std.text.from_utf8_lossy(bytes[start..i])
                 if line.contains(query) {
+                    if items.len() >= MAX_SEARCH_HITS {
+                        truncated = true
+                        break
+                    }
+                    let detail = if line.len() > MAX_SEARCH_DETAIL_BYTES {
+                        let cut = std.text.floor_char_boundary(line, MAX_SEARCH_DETAIL_BYTES)
+                        line[0u64..cut].clone()
+                    } else {
+                        line
+                    }
                     let label = std.text.with_capacity(64u64)
                     label.push(name.clone())
                     label.push(":")
                     label.push_u64(line_no)
                     items.push(fiveed.app.listers.ListerItem {
                         label: label,
-                        detail: line,
+                        detail: detail,
                         target: (id << 32u64) | line_no,
                     })
                 }
@@ -760,17 +779,7 @@ fn run_search(query: str, docs: Vec<(u64, str, Vec<u8>)>) -> JobOutcome {
             i = i + 1u64
         }
     }
-    JobOutcome.Search { items }
-}
-
-priv fn line_text(bytes: Vec<u8>, lo: u64, hi: u64) -> str {
-    let b = std.bytes.Bytes.new()
-    let i = lo
-    while i < hi {
-        std.bytes.Bytes.push_byte(mut b, bytes[i])
-        i = i + 1u64
-    }
-    std.bytes.Bytes.into_str_lossy(move b)
+    JobOutcome.Search { items, truncated }
 }
 
 /// Worker task: 4 Hz stat of open documents, woken by new snapshots.
@@ -946,12 +955,16 @@ pub fn apply_reply(
             let _ = finish_slot(mut s, slot)
             true
         }
-        .Search { items } => {
+        .Search { items, truncated } => {
             let count = items.len()
             s.listers.set_items(fiveed.app.listers.ListerKind.Locations, move items)
             s.lister_ns = s.agents.clock_ns
             s.focus = fiveed.app.state.Focus.Lister
-            fiveed.app.state.State.note(mut s, "${count} matches")
+            if truncated {
+                fiveed.app.state.State.note(mut s, "${count} matches (truncated)")
+            } else {
+                fiveed.app.state.State.note(mut s, "${count} matches")
+            }
             let _ = finish_slot(mut s, slot)
             true
         }
@@ -1024,8 +1037,9 @@ pub fn apply_reply(
                 s.git.stopped = false
                 s.git.running = Option.None
             } else {
-                fiveed.app.git_panel.record(mut s, "git failed: ${error}")
-                fiveed.app.state.State.note(mut s, "git failed: ${error}")
+                let clean = fiveed.app.git_panel.scrub_userinfo("git failed: ${error}")
+                fiveed.app.git_panel.record(mut s, clean.clone())
+                fiveed.app.state.State.note(mut s, clean)
                 s.git.stopped = true
                 let running = s.git.running.clone()
                 s.git.running = Option.None
@@ -1145,7 +1159,7 @@ pub fn apply_reply(
                                 .None => "".clone(),
                             }
                             fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                                paths: fiveed.app.jumps.one(path),
+                                paths: fiveed.app.jumps.single(path),
                                 pane: fiveed.app.jumps.OPEN_NEW,
                                 line: 0u64,
                                 column: 0u64,
@@ -1196,7 +1210,7 @@ pub fn apply_reply(
                     .None => "".clone(),
                 }
                 fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                    paths: fiveed.app.jumps.one(path),
+                    paths: fiveed.app.jumps.single(path),
                     pane: fiveed.app.jumps.OPEN_NEW,
                     line: 0u64,
                     column: 0u64,

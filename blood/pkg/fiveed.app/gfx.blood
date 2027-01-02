@@ -90,14 +90,21 @@ pub fn Gfx.note_reply(mut g: Gfx, bytes: [u8]) {
     }
 }
 
+/// Largest plausible cell edge in pixels; resize reports beyond this are clamped.
+pub const MAX_CELL_PX: u32 = 512u32
+
 /// Take the cell size from a resize report (`width`/`height` are the text
-/// area in pixels; zero when the terminal does not report them).
+/// area in pixels; zero when the terminal does not report them). The cell
+/// edge is clamped to `MAX_CELL_PX` so a hostile report cannot ask for
+/// huge GL allocations.
 pub fn Gfx.note_size(mut g: Gfx, cols: u32, rows: u32, px_w: u32, px_h: u32) {
     if cols == 0u32 || rows == 0u32 {
         return
     }
-    g.cell_w = px_w / cols
-    g.cell_h = px_h / rows
+    let cw = px_w / cols
+    let ch = px_h / rows
+    g.cell_w = if cw > MAX_CELL_PX { MAX_CELL_PX } else { cw }
+    g.cell_h = if ch > MAX_CELL_PX { MAX_CELL_PX } else { ch }
 }
 
 /// The accent colour the cell masks draw their edge column with.
@@ -158,7 +165,8 @@ pub fn Gfx.frame(mut g: Gfx) -> Option<Frame> {
     Option.Some(f)
 }
 
-/// Worker thread: owns the GL context and writes the escape stream.
+/// Worker thread: owns the GL context and writes the escape stream. Returns
+/// when the channel closes or the terminal goes away (EPIPE).
 pub fn worker(ch: std.sync.Channel<Frame>) needs { std.os.Libc, fiveed.gl.GlSys } {
     let gl = Gl.new()
     loop {
@@ -169,9 +177,13 @@ pub fn worker(ch: std.sync.Channel<Frame>) needs { std.os.Libc, fiveed.gl.GlSys 
                     // Ask the terminal whether it can display images. Any terminal
                     // that speaks the graphics protocol answers OK; the reply comes
                     // back as input and flips the tier on in `note_reply`.
-                    write_all(GRAPHICS_QUERY)
+                    if !write_all(GRAPHICS_QUERY) {
+                        break
+                    }
                 }
-                show(mut gl, f)
+                if !show(mut gl, f) {
+                    break
+                }
             },
             .Err(_) => break,
         }
@@ -183,34 +195,62 @@ pub fn worker(ch: std.sync.Channel<Frame>) needs { std.os.Libc, fiveed.gl.GlSys 
 const GRAPHICS_QUERY: [u8; 38] = b"\x1b_Gi=31337,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
 
 /// Worker-side state: the GL context, what is on the terminal, and the cell
-/// size the sprites were rendered for.
+/// size the sprites were rendered for. The two sprite buffers are allocated
+/// once and reused for every render.
 priv struct Gl {
     ctx: Option<fiveed.gl.Context>,
     sent_w: u32,
     sent_h: u32,
     no_gl: bool,
     shown: bool,
+    /// The terminal went away mid-write (EPIPE or another write error).
+    gone: bool,
+    vbuf: std.bytes.Bytes,
+    hbuf: std.bytes.Bytes,
 }
 
 priv fn Gl.new() -> Gl {
-    Gl { ctx: Option.None, sent_w: 0u32, sent_h: 0u32, no_gl: false, shown: false }
+    Gl {
+        ctx: Option.None,
+        sent_w: 0u32,
+        sent_h: 0u32,
+        no_gl: false,
+        shown: false,
+        gone: false,
+        vbuf: std.bytes.Bytes.zeroed(262144u64),
+        hbuf: std.bytes.Bytes.zeroed(262144u64),
+    }
 }
 
-priv fn write_all(bytes: [u8]) needs { std.os.Libc } {
+/// Write every byte, retrying short writes and EINTR/EAGAIN. Returns false
+/// when the terminal is gone (EPIPE or any other error), which shuts the
+/// worker down instead of leaving a partial frame on screen.
+priv fn write_all(bytes: [u8]) -> bool needs { std.os.Libc } {
     let at = 0u64
     while at < bytes.len() {
-        let n: i64 = std.os.Libc.write(1, bytes[at..bytes.len()]) ?? -1
-        if n <= 0i64 {
-            return
+        let res: Result<i64, std.os.Errno> = try std.os.Libc.write(1, bytes[at..bytes.len()])
+        match res {
+            .Ok(n) => {
+                if n <= 0i64 {
+                    return false
+                }
+                at += n.to_u64()
+            }
+            .Err(e) => {
+                if e.code == std.os.EINTR || e.code == std.os.EAGAIN {
+                    continue
+                }
+                return false
+            }
         }
-        at += n.to_u64()
     }
+    true
 }
 
 /// Write a batch of complete escape frames, never more than about a kilobyte
 /// per write so a concurrent frame write from the render loop can only land
 /// between whole frames, never inside one.
-priv fn write_frames(bytes: [u8]) needs { std.os.Libc } {
+priv fn write_frames(bytes: [u8]) -> bool needs { std.os.Libc } {
     let at = 0u64
     let start = 0u64
     while at < bytes.len() {
@@ -220,18 +260,26 @@ priv fn write_frames(bytes: [u8]) needs { std.os.Libc } {
         }
         at = end + 2u64
         if at - start >= 1024u64 || at == bytes.len() {
-            write_all(bytes[start..at])
+            if !write_all(bytes[start..at]) {
+                return false
+            }
             start = at
         }
     }
     if start < bytes.len() {
-        write_all(bytes[start..bytes.len()])
+        if !write_all(bytes[start..bytes.len()]) {
+            return false
+        }
     }
+    true
 }
 
 /// Open the GL context and render+send both sprites for the cell size.
 priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> bool needs { std.os.Libc, fiveed.gl.GlSys } {
     if gl.no_gl {
+        return false
+    }
+    if cell_w == 0u32 || cell_h == 0u32 || cell_w > MAX_CELL_PX || cell_h > MAX_CELL_PX {
         return false
     }
     if gl.ctx is .None {
@@ -243,10 +291,7 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
             },
         }
     }
-    let c = match gl.ctx {
-        .Some(c) => c,
-        .None => return false,
-    }
+    let .Some(c) = gl.ctx else { return false }
     let out = std.bytes.Bytes.new()
 
     // Vertical glow: V_COLS wide, 4 rows tall, lit along its centre column.
@@ -257,7 +302,6 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
         gl.no_gl = true
         return false
     }
-    let vbuf: [u8; 262144] = [0u8; 262144]
     let vband = fiveed.gl.Band {
         w: vw,
         h: vh,
@@ -267,11 +311,11 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
         glow,
         soft: cell_w.to_f32() * 0.7f32,
     }
-    if !c.render(vband, mut vbuf[0u64..vneed]) {
+    if !c.render(vband, mut gl.vbuf.slice_mut(0u64, vneed)) {
         gl.no_gl = true
         return false
     }
-    fiveed.gfx.transmit(mut out, SPRITE_V, vw, vh, vbuf[0u64..vneed])
+    fiveed.gfx.transmit(mut out, SPRITE_V, vw, vh, gl.vbuf.view_range(0u64, vneed))
 
     // Horizontal glow: 4 columns wide, H_ROWS tall, lit along its centre row.
     let hw = 4u32 * cell_w
@@ -281,7 +325,6 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
         gl.no_gl = true
         return false
     }
-    let hbuf: [u8; 262144] = [0u8; 262144]
     let hband = fiveed.gl.Band {
         w: hw,
         h: hh,
@@ -291,33 +334,39 @@ priv fn send_sprites(mut gl: Gl, cell_w: u32, cell_h: u32, glow: [u8; 4]) -> boo
         glow,
         soft: cell_h.to_f32() * 0.55f32,
     }
-    if !c.render(hband, mut hbuf[0u64..hneed]) {
+    if !c.render(hband, mut gl.hbuf.slice_mut(0u64, hneed)) {
         gl.no_gl = true
         return false
     }
-    fiveed.gfx.transmit(mut out, SPRITE_H, hw, hh, hbuf[0u64..hneed])
+    fiveed.gfx.transmit(mut out, SPRITE_H, hw, hh, gl.hbuf.view_range(0u64, hneed))
 
-    write_frames(out.view_of())
+    if !write_frames(out.view_of()) {
+        gl.gone = true
+        return false
+    }
     gl.sent_w = cell_w
     gl.sent_h = cell_h
     true
 }
 
-/// Show one frame's edges, or take the last frame's images down.
-priv fn show(mut gl: Gl, f: Frame) needs { std.os.Libc, fiveed.gl.GlSys } {
+/// Show one frame's edges, or take the last frame's images down. Returns
+/// false when the terminal is gone.
+priv fn show(mut gl: Gl, f: Frame) -> bool needs { std.os.Libc, fiveed.gl.GlSys } {
     if !f.live || f.n == 0u32 {
         if gl.shown {
             let out = std.bytes.Bytes.new()
             fiveed.gfx.delete(mut out, SPRITE_V)
             fiveed.gfx.delete(mut out, SPRITE_H)
-            write_frames(out.view_of())
+            if !write_frames(out.view_of()) {
+                return false
+            }
             gl.shown = false
         }
-        return
+        return true
     }
     if !gl.shown || gl.sent_w != f.cell_w || gl.sent_h != f.cell_h {
         if !send_sprites(mut gl, f.cell_w, f.cell_h, f.glow) {
-            return
+            return !gl.gone
         }
     }
     let out = std.bytes.Bytes.new()
@@ -337,6 +386,9 @@ priv fn show(mut gl: Gl, f: Frame) needs { std.os.Libc, fiveed.gl.GlSys } {
         i += 1u32
     }
     fiveed.gfx.back(mut out)
-    write_frames(out.view_of())
+    if !write_frames(out.view_of()) {
+        return false
+    }
     gl.shown = true
+    true
 }

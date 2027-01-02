@@ -336,3 +336,68 @@ test "input: lister keys filter, move, pick and dismiss" {
     assert !s.listers.open
     assert s.focus is .Editor
 }
+
+test "input: paste sanitizes control bytes before they reach the buffer" {
+    let s = input_state()?
+    let raw = "a\x1b[31mred\x1b[0m\nb"
+    let bytes = std.bytes.of_str(raw)
+    let span = std.bytes.Span { off: 0u32, len: bytes.len().to_u32() }
+    let _ = fiveed.app.on_event(mut s, terminal.Event.Paste { span }, bytes)
+    assert input_text(s) == "ared\nb"
+    // Clean text (including tabs) is stored unchanged.
+    let s2 = input_state()?
+    let clean = std.bytes.of_str("plain\ttext")
+    let span2 = std.bytes.Span { off: 0u32, len: clean.len().to_u32() }
+    let _ = fiveed.app.on_event(mut s2, terminal.Event.Paste { span: span2 }, clean)
+    assert input_text(s2) == "plain\ttext"
+}
+
+test "input: hostile key names in the space hint are sanitized" {
+    let src = "version(1);\nkeys_space_f = {\n    { \"toggle_line_numbers\", \"\x1b[31mX\" },\n};\n"
+    let cfg = fiveed.config.parse.Config.parse(src)?
+    let state = fiveed.app.state.State.new(cfg)
+    state.space_pending = true
+    state.space_group = "f".clone()
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60u16, 20u16)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    let got = app.text()
+    assert !std.text.contains(got, "[31m")
+    assert app.contains("X")
+}
+
+test "input: cell size from a resize report is clamped" {
+    let g = fiveed.app.gfx.Gfx.new()
+    fiveed.app.gfx.Gfx.note_size(mut g, 10u32, 20u32, 1000u32, 2000u32)
+    assert g.cell_w == 100u32
+    assert g.cell_h == 100u32
+    // A hostile report asking for megapixel cells clamps to MAX_CELL_PX.
+    fiveed.app.gfx.Gfx.note_size(mut g, 1u32, 1u32, 60000u32, 60000u32)
+    assert g.cell_w == fiveed.app.gfx.MAX_CELL_PX
+    assert g.cell_h == fiveed.app.gfx.MAX_CELL_PX
+    // Zero cols/rows keeps the previous size.
+    fiveed.app.gfx.Gfx.note_size(mut g, 0u32, 20u32, 1u32, 1u32)
+    assert g.cell_w == fiveed.app.gfx.MAX_CELL_PX
+    assert g.cell_h == fiveed.app.gfx.MAX_CELL_PX
+}
+
+test "input: graphics reply only accepted as a whole kitty frame" {
+    let s = input_state()?
+    let reply = "\x1b_Gi=31337;OK\x1b\\"
+    let bytes = std.bytes.of_str(reply)
+    let span = std.bytes.Span { off: 0u32, len: bytes.len().to_u32() }
+    let ev = terminal.Event.Unknown { span }
+    let _ = fiveed.app.on_event(mut s, ev, bytes)
+    assert s.gfx.graphics
+    // A reply span that does not cover the whole frame is ignored.
+    let s2 = input_state()?
+    let framed = std.bytes.of_str("x\x1b_Gi=31337;OK\x1b\\")
+    let tail = std.bytes.Span { off: 1u32, len: (framed.len() - 1u64).to_u32() }
+    let _ = fiveed.app.on_event(mut s2, terminal.Event.Unknown { span: tail }, framed)
+    assert !s2.gfx.graphics
+    // Whole-frame bytes that are not a kitty APC reply are ignored too.
+    let s3 = input_state()?
+    let junk = std.bytes.of_str("\x1b[999;999;999;999z")
+    let jspan = std.bytes.Span { off: 0u32, len: junk.len().to_u32() }
+    let _ = fiveed.app.on_event(mut s3, terminal.Event.Unknown { span: jspan }, junk)
+    assert !s3.gfx.graphics
+}

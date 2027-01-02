@@ -154,7 +154,3 @@ pub fn active(s: fiveed.app.state.State, depth: std.sys.ColorDepth) -> tui.Theme
     tui_theme(n, insert, depth)
 }
 
-/// The palette for the shell's current state.
-pub fn active_palette(s: fiveed.app.state.State) -> Palette {
-    palette(parse(s.theme.theme_name))
-}

@@ -105,8 +105,6 @@ pub struct ReplayFrame {
     pub tag: str,
     pub agent_kind: AgentKind,
     pub done: bool,
-    pub elapsed_ns: u64,
-    pub total_ns: u64,
 }
 
 /// A fresh agent state with no active agent and no output buffer.
@@ -416,7 +414,6 @@ pub struct StatusSegment {
     pub text: str,
     pub color: ui.tokens.PackedColor,
     pub dim: bool,
-    pub bold: bool,
 }
 
 /// Status-bar segments: `● Follow` when follow is on, then the active running
@@ -431,7 +428,6 @@ pub fn status_segments(s: AgentPanelState, max_width: u64, now_ns: u64) -> Vec<S
                 text: "● Follow".clone(),
                 color: ui.tokens.PackedColor.default(),
                 dim: false,
-                bold: true,
             })
             used += 8u64
         }
@@ -455,7 +451,6 @@ pub fn status_segments(s: AgentPanelState, max_width: u64, now_ns: u64) -> Vec<S
         text: " ●".clone(),
         color: agent_color(kind),
         dim: !working,
-        bold: false,
     })
     let label = std.text.with_capacity(name_w + 16u64)
     label.push(" ")
@@ -467,7 +462,6 @@ pub fn status_segments(s: AgentPanelState, max_width: u64, now_ns: u64) -> Vec<S
         text: label,
         color: ui.tokens.PackedColor.default(),
         dim: !working,
-        bold: working,
     })
     out
 }
@@ -571,8 +565,6 @@ priv fn final_frame(r: FollowReplay) -> ReplayFrame {
         tag: "".clone(),
         agent_kind: agent_kind(r.agent, ""),
         done: true,
-        elapsed_ns: replay_total_ns(r),
-        total_ns: replay_total_ns(r),
     }
 }
 
@@ -615,8 +607,6 @@ pub fn replay_frame(r: FollowReplay, now_ns: u64) -> ReplayFrame {
             tag: r.agent.clone(),
             agent_kind: kind,
             done: false,
-            elapsed_ns: elapsed,
-            total_ns: total,
         }
     } else {
         let t: u64 = elapsed - erase_ns
@@ -648,8 +638,6 @@ pub fn replay_frame(r: FollowReplay, now_ns: u64) -> ReplayFrame {
             tag: r.agent.clone(),
             agent_kind: kind,
             done: false,
-            elapsed_ns: elapsed,
-            total_ns: total,
         }
     }
 }

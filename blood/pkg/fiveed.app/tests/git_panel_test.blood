@@ -265,7 +265,7 @@ test "git panel: frame shows the five tabs, rows and the command log" {
         fixture(root)?
         let state = panel_state(root)?
         state.git.set_box(fiveed.app.git_panel.GitBox.Files)
-        state.git.command_log = "git --literal-pathspecs add -- b.txt\n"
+        state.git.command_log.push("git --literal-pathspecs add -- b.txt")
         let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
         let painted = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
         assert painted > 0u64
@@ -306,7 +306,9 @@ test "git panel: the preview shows the diff of the selected file" {
         let task = fiveed.git.repo.Snapshot.preview(snap, item)
         let preview = wait_task(move task)?
         state.git.set_box(fiveed.app.git_panel.GitBox.Files)
-        state.git.set_preview(preview)
+        state.git.preview_lines = fiveed.app.git_panel.preview_text(preview.clone(), false)
+        state.git.preview = Option.Some(preview.clone())
+        state.git.scroll = 0u64
         let joined_lines = joined_lines_of(state.git.preview_lines.clone())
         assert std.text.contains(joined_lines, "diff --git a/a.txt b/a.txt")
         assert std.text.contains(joined_lines, "+three")
@@ -508,7 +510,7 @@ test "git panel: hazard strings are sanitized in the frame" {
         fixture(root)?
         let state = panel_state(root)?
         state.git.set_box(fiveed.app.git_panel.GitBox.Files)
-        state.git.command_log = "git add \x1b[2Jbad\n"
+        state.git.command_log.push("git add \x1b[2Jbad")
         state.git.preview_lines.push("\x1b[31mred line")
         let app = tui.TestApp.new<fiveed.app.state.Msg>(100, 30)
         let _ = app.draw { mut v => fiveed.app.git_panel.draw(state, mut v) }
@@ -758,7 +760,7 @@ test "git history: reword loads the message, prompts and rewrites the commit" {
         assert ok
         let reply2 = fiveed.app.jobs.JobReply { slot: write_slot, outcome }
         assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move reply2)
-        assert std.text.contains(state.git.command_log, "git ")
+        assert std.text.contains(fiveed.app.git_panel.GitPanelState.log_text(state.git), "git ")
         // apply_reply asked for a fresh read; drain that request.
         let refresh_req = match std.sync.Channel.try_recv(requests) {
             .Ok(r) => r,
@@ -1062,7 +1064,7 @@ test "git history: rebase rewrites refuse when a merge commit is in range" {
         assert state.git.confirm is .None
         assert state.git.pending is .None
         assert std.text.contains(state.message, "There is a merge commit in the way: a rebase would flatten it. Use the shell for this")
-        assert std.text.contains(state.git.command_log, "merge commit in the way")
+        assert std.text.contains(fiveed.app.git_panel.GitPanelState.log_text(state.git), "merge commit in the way")
         // Drop below the merge is refused too: the range includes the merge.
         state.git.move_cursor(subject_index(snap, "main1").to_i64())
         assert fiveed.app.git_panel.handle_key(mut state, key('d')) is .Redraw
@@ -1133,7 +1135,7 @@ test "git history: a conflict stops the rebase, shows IN PROGRESS and m a aborts
         assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move reply)
         assert std.text.contains(state.message, "git failed:")
         assert state.git.stopped
-        assert std.text.contains(state.git.command_log, "git failed:")
+        assert std.text.contains(fiveed.app.git_panel.GitPanelState.log_text(state.git), "git failed:")
         let refresh_req = match std.sync.Channel.try_recv(requests) {
             .Ok(r) => r,
             .Err(_) => {
@@ -1692,7 +1694,9 @@ priv fn load_file_preview(
         .Some(item) => {
             let task = fiveed.git.repo.Snapshot.preview(snap, item)
             let preview = wait_task(move task)?
-            state.git.set_preview(preview)
+            state.git.preview_lines = fiveed.app.git_panel.preview_text(preview.clone(), false)
+            state.git.preview = Option.Some(preview.clone())
+            state.git.scroll = 0u64
         }
         .None => (),
     }
@@ -1838,7 +1842,7 @@ test "git write: commit prompt, amend and failed commit keeps the prompt" {
         }
         assert write_error(outcome).len() == 0u64
         apply_outcome(mut state, outcome)
-        assert std.text.contains(state.git.command_log, msg)
+        assert std.text.contains(fiveed.app.git_panel.GitPanelState.log_text(state.git), msg)
         assert std.text.trim(git(root, ["log", "-1", "--format=%s"])?) == "second"
         assert std.text.trim(git(root, ["log", "-1", "--format=%b"])?) == "body text"
 
@@ -1855,7 +1859,7 @@ test "git write: commit prompt, amend and failed commit keeps the prompt" {
         assert state.prompt.open
         assert state.prompt.kind is .GitCommit
         assert state.prompt.text() == "empty"
-        assert std.text.contains(state.git.command_log, "git failed:")
+        assert std.text.contains(fiveed.app.git_panel.GitPanelState.log_text(state.git), "git failed:")
 
         // A amend asks for confirmation, then rewrites the last commit.
         fiveed.app.prompt.PromptState.close(mut state.prompt)
@@ -2349,7 +2353,7 @@ test "git write: deleting an unmerged branch offers a force delete after the fai
         assert state.prompt.open
         assert state.prompt.kind is .Confirm
         assert state.prompt.title == "The branch has commits that are not merged. Delete it anyway?"
-        assert std.text.contains(state.git.command_log, "git failed:")
+        assert std.text.contains(fiveed.app.git_panel.GitPanelState.log_text(state.git), "git failed:")
         refresh_panel(mut state, root)?
         assert fiveed.app.git_panel.submit_prompt(mut state)
         let force = pending_action(mut state)
@@ -2525,6 +2529,33 @@ priv fn joined_text(lines: Vec<str>) -> str {
         b.push_str("\n".clone())
     }
     b.finish()
+}
+
+test "git panel: command log is a capped ring" {
+    let state = empty_state()?
+    for i in 0..250u64 {
+        fiveed.app.git_panel.log(mut state, "entry ${i}")
+    }
+    assert state.git.command_log.len() == fiveed.app.git_panel.MAX_COMMAND_LOG_LINES
+    assert state.git.command_log[0u64] == "entry 50"
+    assert state.git.command_log[199u64] == "entry 249"
+    assert state.message == "entry 249"
+    // Multi-line output is split into one ring entry per line.
+    fiveed.app.git_panel.record(mut state, "one\ntwo\nthree")
+    assert state.git.command_log[198u64] == "two"
+    assert state.git.command_log[199u64] == "three"
+}
+
+test "git panel: URL userinfo is scrubbed from recorded git errors" {
+    let state = empty_state()?
+    let raw = "fatal: Authentication failed for 'https://user:secret-token@example.invalid/org/repo.git/'"
+    fiveed.app.git_panel.record(mut state, raw)
+    let logged = fiveed.app.git_panel.GitPanelState.log_text(state.git)
+    assert !std.text.contains(logged, "secret-token")
+    assert !std.text.contains(logged, "user:")
+    assert std.text.contains(logged, "https://example.invalid/org/repo.git/")
+    // A message with no userinfo is unchanged.
+    assert fiveed.app.git_panel.scrub_userinfo("fatal: not a git repository") == "fatal: not a git repository"
 }
 
 priv fn joined_pairs(pairs: Vec<(str, str)>) -> str {

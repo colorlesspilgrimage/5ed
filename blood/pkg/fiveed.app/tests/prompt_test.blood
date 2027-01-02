@@ -166,6 +166,25 @@ test "prompt: ask sanitizes a hazardous title" {
     assert !app.contains("[31m")
 }
 
+test "prompt: ask and reword sanitize hazardous input text" {
+    let state = prompt_state()?
+    fiveed.app.prompt.PromptState.ask(mut state.prompt, fiveed.app.prompt.PromptKind.Command, "Go", "\x1b[31mred\x1b[0m")
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == "red"
+    let app = tui.TestApp.new<fiveed.app.state.Msg>(60, 14)
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert app.contains("red")
+    assert !app.contains("[31m")
+    fiveed.app.prompt.PromptState.close(mut state.prompt)
+    let message = "subject \x1b[31mred\x1b[0m\nbody \x1b]0;title\x07end"
+    fiveed.app.git_panel.open_reword(mut state, "abc123", message)
+    assert fiveed.app.prompt.PromptState.text(state.prompt) == "subject red"
+    assert fiveed.app.prompt.PromptState.second_text(state.prompt) == "body end"
+    let _ = app.draw { mut v => fiveed.app.draw.draw(mut state, mut v) }
+    assert !app.contains("[31m")
+    assert !app.contains("title")
+    fiveed.app.prompt.PromptState.close(mut state.prompt)
+}
+
 test "prompt: execute_any_cli asks for the buffer name and the command" {
     assert fiveed.app.prompt.needs_second(fiveed.app.prompt.PromptKind.ExecuteCli)
     let state = prompt_state()?

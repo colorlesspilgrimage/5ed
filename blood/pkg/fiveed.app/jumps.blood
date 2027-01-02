@@ -306,15 +306,11 @@ pub fn pop_jump(mut s: fiveed.app.state.State) -> bool {
 // Following a hit
 // ---------------------------------------------------------------------------
 
-priv fn single(value: str) -> Vec<str> {
+/// A candidate list of one path.
+pub fn single(value: str) -> Vec<str> {
     let out = Vec.new<str>()
     out.push(value.clone())
     out
-}
-
-/// A candidate list of one path.
-pub fn one(value: str) -> Vec<str> {
-    single(value)
 }
 
 /// Byte offset of 1-based `line` and `column` in `b` (`editing.rs::position`
@@ -358,7 +354,7 @@ pub fn place_cursor(mut s: fiveed.app.state.State, ix: u64, off: u64) {
 }
 
 /// Whether `pane_path` names `hit_path`: equal, or `pane_path` ends with
-/// `hit_path` at a path boundary (`build_panel.path_matches`).
+/// `hit_path` at a path boundary.
 pub fn path_matches(pane_path: str, hit_path: str) -> bool {
     if pane_path == hit_path {
         return true
@@ -697,12 +693,7 @@ pub fn jump_at_cursor(mut s: fiveed.app.state.State, same: bool) -> bool {
 
 /// Bytes to a lossy `str` (`String::from_utf8_lossy`).
 pub fn bytes_to_str(bytes: Vec<u8>) -> str {
-    let b = std.bytes.Bytes.new()
-    let n = bytes.len()
-    for i in 0..n {
-        std.bytes.Bytes.push_byte(mut b, bytes[i])
-    }
-    std.bytes.Bytes.into_str_lossy(move b)
+    std.text.from_utf8_lossy(bytes.view_of())
 }
 
 // ---------------------------------------------------------------------------
@@ -747,7 +738,7 @@ pub fn definition_at_cursor(mut s: fiveed.app.state.State) -> bool {
                     let syms = idx.symbols
                     let m = syms.len()
                     for k in 0..m {
-                        if target_pane.is_none() && same_bytes(syms[k].name.view_of(), name.view_of()) {
+                        if target_pane.is_none() && std.bytes.eq(syms[k].name.view_of(), name.view_of()) {
                             target_pane = Option.Some(j)
                             target_at = Option.Some(syms[k].offset)
                         }
@@ -774,20 +765,6 @@ pub fn definition_at_cursor(mut s: fiveed.app.state.State) -> bool {
         }
         .None => false,
     }
-}
-
-/// Byte-slice equality.
-pub fn same_bytes(a: [u8], b: [u8]) -> bool {
-    if a.len() != b.len() {
-        return false
-    }
-    let n = a.len()
-    for i in 0..n {
-        if a[i] != b[i] {
-            return false
-        }
-    }
-    true
 }
 
 /// One symbol hit built from an index: `(offset, kind)` in source order.
@@ -1187,16 +1164,9 @@ pub fn cpp_candidates(path: str) -> Vec<str> {
     out
 }
 
-/// Index of the last `.` in `name`, if any.
+/// Index of the last `.` in `name`, if any (a leading dot is ignored).
 priv fn last_dot(name: str) -> Option<u64> {
-    let n = name.len()
-    let found: Option<u64> = Option.None
-    for i in 0..n {
-        if name.byte(i) == '.' {
-            found = Option.Some(i)
-        }
-    }
-    match found {
+    match std.bytes.rfind_byte(name, 46u8) {
         .Some(d) => if d == 0u64 { Option.None } else { Option.Some(d) },
         .None => Option.None,
     }
