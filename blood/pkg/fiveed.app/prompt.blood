@@ -165,14 +165,29 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
         match s.prompt.kind {
             .Confirm => {
                 let question = s.prompt.title.clone()
-                tui.kit.confirm_dialog<fiveed.app.state.Msg>(
+                // OK is declared before Cancel so it takes the focus trap's
+                // first slot: the runtime hands Enter/Space to the focused
+                // button before the minibox key handler sees them, and with
+                // Cancel first Return cancelled the dialog. Escape still goes
+                // to `prompt_key` and cancels.
+                tui.kit.modal(
                     mut v,
                     "prompt",
                     "Confirm",
-                    question,
-                    fiveed.app.state.Msg.PromptSubmit,
-                    fiveed.app.state.Msg.PromptCancel,
-                )
+                    width: .fixed(44),
+                    height: .Hug,
+                    border: .Rounded,
+                    padding: .xy(1, 0),
+                    trap_focus: true,
+                ) { v =>
+                    v.box(width: .Fill, height: .Hug, min_height: 0, clip: true) { v =>
+                        v.text(question, width: .Fill, wrap: true)
+                    }
+                    v.row(width: .Fill, min_height: 1, gap: 2, justify: .End) { v =>
+                        v.button("ok", "OK", fiveed.app.state.Msg.PromptSubmit, width: .fixed(4), emphasis: .Primary)
+                        v.button("cancel", "Cancel", fiveed.app.state.Msg.PromptCancel, width: .fixed(8))
+                    }
+                }
             }
             _ => {
                 let title = s.prompt.title.clone()
