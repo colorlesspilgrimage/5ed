@@ -113,9 +113,10 @@ pub fn undo_plan(subject: str) -> Undo {
     let prefix: str = "checkout: moving from "
     if std.text.starts_with(subject, prefix) {
         let rest: str = subject[prefix.len()..].clone()
-        let target: str = match std.text.find_sub_in(rest, 0u64, rest.len(), " to ") {
-            .Some(at) => rest[0u64..at].clone(),
-            .None => rest,
+        let target: str = if std.text.find_sub_in(rest, 0u64, rest.len(), " to ") is .Some(at) {
+            rest[0u64..at].clone()
+        } else {
+            rest
         }
         Undo.Checkout { target }
     } else if std.text.starts_with(subject, "commit") {
@@ -181,9 +182,8 @@ pub fn parse_log(bytes: [u8], mut rows: Vec<fiveed.git.model.Row>) -> Info {
     let info: Info = Info.new()
     let body: str = std.text.from_utf8_lossy(bytes)
     for line in body.lines() {
-        let sep: u64 = match std.text.find_sub_in(line, 0u64, line.len(), "\x1f") {
-            .Some(at) => at,
-            .None => continue,
+        let .Some(sep) = std.text.find_sub_in(line, 0u64, line.len(), "\x1f") else {
+            continue
         }
         let lanes: str = line[0u64..sep].clone()
         let rest: str = line[sep + 1u64..].clone()
@@ -232,9 +232,10 @@ priv fn collect_decorations(
 ) -> Option<Vec<(str, u64, i64, str, str)>> needs { std.sys.Fs } {
     let decos: Vec<(str, u64, i64, str, str)> = Vec.new()
     let head_hex: str = head.to_hex()
-    match head_branch.clone() {
-        .Some(b) => decos.push((head_hex, 5u64, 0i64, "HEAD".clone(), "HEAD -> ${b}".clone())),
-        .None => decos.push((head_hex, 5u64, 0i64, "HEAD".clone(), "HEAD".clone())),
+    if head_branch is .Some(b) {
+        decos.push((head_hex, 5u64, 0i64, "HEAD".clone(), "HEAD -> ${b}".clone()))
+    } else {
+        decos.push((head_hex, 5u64, 0i64, "HEAD".clone(), "HEAD".clone()))
     }
     // Tags: creatordate is the tagger date for annotated tags and the commit
     // date for lightweight tags.
@@ -257,9 +258,8 @@ priv fn collect_decorations(
         } catch {
             _ => return Option.None,
         }
-        let peeled: (git.Oid, git.ObjectKind) = match peeled_opt {
-            .Some(p) => p,
-            .None => return Option.None,
+        let .Some(peeled) = move peeled_opt else {
+            return Option.None
         }
         if !(peeled.1 is git.ObjectKind.Commit) {
             return Option.None
@@ -277,9 +277,10 @@ priv fn collect_decorations(
             } catch {
                 _ => return Option.None,
             }
-            match tag_obj.tagger {
-                .Some(sig) => sig.timestamp,
-                .None => return Option.None,
+            if tag_obj.tagger is .Some(sig) {
+                sig.timestamp
+            } else {
+                return Option.None
             }
         }
         decos.push((peeled.0.to_hex(), 4u64, date, r.name.clone(), "tag: ${name}".clone()))
@@ -291,21 +292,18 @@ priv fn collect_decorations(
         git.Error.RefNotFound => Option.None,
         _ => return Option.None,
     }
-    match stash_oid {
-        .Some(so) => {
-            let peeled_opt: Option<(git.Oid, git.object.Commit)> = try {
-                Option.Some(store.peel_to_commit(so)?)
-            } catch {
-                _ => return Option.None,
-            }
-            if peeled_opt is .Some(pc) {
-                decos.push((
-                    pc.0.to_hex(), 3u64, pc.1.committer.timestamp,
-                    "refs/stash".clone(), "refs/stash".clone(),
-                ))
-            }
-        },
-        .None => (),
+    if stash_oid is .Some(so) {
+        let peeled_opt: Option<(git.Oid, git.object.Commit)> = try {
+            Option.Some(store.peel_to_commit(so)?)
+        } catch {
+            _ => return Option.None,
+        }
+        if peeled_opt is .Some(pc) {
+            decos.push((
+                pc.0.to_hex(), 3u64, pc.1.committer.timestamp,
+                "refs/stash".clone(), "refs/stash".clone(),
+            ))
+        }
     }
     // Remote-tracking branches (symbolic refs such as origin/HEAD decorate
     // the target commit).
@@ -332,10 +330,10 @@ priv fn collect_decorations(
         } catch {
             _ => return Option.None,
         }
-        match peeled_opt {
-            .Some(pc) => decos.push((pc.0.to_hex(), 2u64, pc.1.committer.timestamp, r.name.clone(), name.clone())),
-            .None => return Option.None,
+        let .Some(pc) = move peeled_opt else {
+            return Option.None
         }
+        decos.push((pc.0.to_hex(), 2u64, pc.1.committer.timestamp, r.name.clone(), name.clone()))
     }
     // Local branches other than the one HEAD points at.
     let heads: Vec<git.refs.Ref> = try {
@@ -348,10 +346,7 @@ priv fn collect_decorations(
             return Option.None
         }
         let name: str = r.name[11u64..].clone()
-        let is_head: bool = match head_branch.clone() {
-            .Some(b) => b == name,
-            .None => false,
-        }
+        let is_head: bool = if head_branch is .Some(b) { b == name } else { false }
         if is_head {
             continue
         }
@@ -364,10 +359,10 @@ priv fn collect_decorations(
         } catch {
             _ => return Option.None,
         }
-        match peeled_opt {
-            .Some(pc) => decos.push((pc.0.to_hex(), 1u64, pc.1.committer.timestamp, r.name.clone(), name.clone())),
-            .None => return Option.None,
+        let .Some(pc) = move peeled_opt else {
+            return Option.None
         }
+        decos.push((pc.0.to_hex(), 1u64, pc.1.committer.timestamp, r.name.clone(), name.clone()))
     }
     Option.Some(decos)
 }
@@ -396,17 +391,15 @@ pub fn pkg_log(
         return Option.None
     }
     let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
-    let repo: git.Repo = match opened {
-        .Some(r) => r,
-        .None => return Option.None,
+    let .Some(repo) = move opened else {
+        return Option.None
     }
     if repo.bare {
         return Option.None
     }
     let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
-    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-        .Some(c) => c,
-        .None => return Option.None,
+    let .Some(cfg) = move cfg_opt else {
+        return Option.None
     }
     if !cfg.ok_common() {
         return Option.None
@@ -415,23 +408,20 @@ pub fn pkg_log(
         return Option.None
     }
     let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
-    let store: git.object.Store = match store_opt {
-        .Some(s) => s,
-        .None => return Option.None,
+    let .Some(store) = move store_opt else {
+        return Option.None
     }
     let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
-    let abbrev: u64 = match abbrev_opt {
-        .Some(a) => a,
-        .None => return Option.None,
+    let .Some(abbrev) = abbrev_opt else {
+        return Option.None
     }
     let head_opt: Option<git.Oid> = try {
         git.refs.resolve_head(repo)?
     } catch {
         _ => return Option.None,
     }
-    let head: git.Oid = match head_opt {
-        .Some(h) => h,
-        .None => return Option.None,
+    let .Some(head) = head_opt else {
+        return Option.None
     }
     let branch_opt: Option<str> = try {
         git.refs.head_branch(repo)?
@@ -441,9 +431,8 @@ pub fn pkg_log(
     let decos_opt: Option<Vec<(str, u64, i64, str, str)>> = collect_decorations(
         repo, mut store, head, branch_opt.clone(),
     )
-    let decos: Vec<(str, u64, i64, str, str)> = match decos_opt {
-        .Some(d) => d,
-        .None => return Option.None,
+    let .Some(decos) = move decos_opt else {
+        return Option.None
     }
     let n: u64 = std.num.clamp(count, 1u64, 5000u64)
     let walk: git.rev.Walk = git.rev.Walk.new(git.rev.WalkOptions {
@@ -475,9 +464,8 @@ pub fn pkg_log(
         }
         let hex: str = e.oid.to_hex()
         let short_opt: Option<str> = fiveed.git.pkgread.unique_short(store, e.oid, abbrev)
-        let short: str = match short_opt {
-            .Some(s) => s,
-            .None => return Option.None,
+        let .Some(short) = move short_opt else {
+            return Option.None
         }
         let subject_raw: str = fiveed.git.pkgread.subject_of(e.commit.message.clone())
         let mine: Vec<(u64, i64, str, str)> = Vec.new()
@@ -523,17 +511,15 @@ pub fn pkg_log(
 /// preview). `None` falls back to porcelain.
 pub fn pkg_oneline(root: str, target: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs, std.sys.Env } {
     let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
-    let repo: git.Repo = match opened {
-        .Some(r) => r,
-        .None => return Option.None,
+    let .Some(repo) = move opened else {
+        return Option.None
     }
     if repo.bare {
         return Option.None
     }
     let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
-    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-        .Some(c) => c,
-        .None => return Option.None,
+    let .Some(cfg) = move cfg_opt else {
+        return Option.None
     }
     if !cfg.ok_common() {
         return Option.None
@@ -542,14 +528,12 @@ pub fn pkg_oneline(root: str, target: str) -> Option<std.bytes.Bytes> needs { st
         return Option.None
     }
     let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
-    let store: git.object.Store = match store_opt {
-        .Some(s) => s,
-        .None => return Option.None,
+    let .Some(store) = move store_opt else {
+        return Option.None
     }
     let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
-    let abbrev: u64 = match abbrev_opt {
-        .Some(a) => a,
-        .None => return Option.None,
+    let .Some(abbrev) = abbrev_opt else {
+        return Option.None
     }
     let resolved: Option<(git.Oid, git.object.Commit)> = try {
         let oid: git.Oid = git.rev.rev_parse(repo, mut store, target.clone())?
@@ -557,9 +541,8 @@ pub fn pkg_oneline(root: str, target: str) -> Option<std.bytes.Bytes> needs { st
     } catch {
         _ => Option.None,
     }
-    let start: (git.Oid, git.object.Commit) = match resolved {
-        .Some(p) => p,
-        .None => return Option.None,
+    let .Some(start) = move resolved else {
+        return Option.None
     }
     let walk: git.rev.Walk = git.rev.Walk.new(git.rev.WalkOptions {
         max_count: 50u64,
@@ -585,9 +568,8 @@ pub fn pkg_oneline(root: str, target: str) -> Option<std.bytes.Bytes> needs { st
             return Option.None
         }
         let short_opt: Option<str> = fiveed.git.pkgread.unique_short(store, e.oid, abbrev)
-        let short: str = match short_opt {
-            .Some(s) => s,
-            .None => return Option.None,
+        let .Some(short) = move short_opt else {
+            return Option.None
         }
         let subject: str = fiveed.git.pkgread.subject_of(e.commit.message.clone())
         out.push_str("${short} ${subject}\n")
@@ -602,17 +584,15 @@ pub fn pkg_commit_files(root: str, commit: str) -> Option<Vec<fiveed.git.model.R
     std.sys.Fs, std.sys.Env
 } {
     let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
-    let repo: git.Repo = match opened {
-        .Some(r) => r,
-        .None => return Option.None,
+    let .Some(repo) = move opened else {
+        return Option.None
     }
     if repo.bare {
         return Option.None
     }
     let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
-    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-        .Some(c) => c,
-        .None => return Option.None,
+    let .Some(cfg) = move cfg_opt else {
+        return Option.None
     }
     if !cfg.ok_common() {
         return Option.None
@@ -621,9 +601,8 @@ pub fn pkg_commit_files(root: str, commit: str) -> Option<Vec<fiveed.git.model.R
         return Option.None
     }
     let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
-    let store: git.object.Store = match store_opt {
-        .Some(s) => s,
-        .None => return Option.None,
+    let .Some(store) = move store_opt else {
+        return Option.None
     }
     let resolved: Option<(git.Oid, git.object.Commit)> = try {
         let oid: git.Oid = git.rev.rev_parse(repo, mut store, commit.clone())?
@@ -631,9 +610,8 @@ pub fn pkg_commit_files(root: str, commit: str) -> Option<Vec<fiveed.git.model.R
     } catch {
         _ => Option.None,
     }
-    let target: (git.Oid, git.object.Commit) = match resolved {
-        .Some(p) => p,
-        .None => return Option.None,
+    let .Some(target) = move resolved else {
+        return Option.None
     }
     let old_tree: Option<git.Oid> = if target.1.parents.len() == 0u64 {
         Option.None
@@ -643,9 +621,10 @@ pub fn pkg_commit_files(root: str, commit: str) -> Option<Vec<fiveed.git.model.R
         } catch {
             _ => return Option.None,
         }
-        match parent_opt {
-            .Some(p) => Option.Some(p.tree),
-            .None => return Option.None,
+        if parent_opt is .Some(p) {
+            Option.Some(p.tree)
+        } else {
+            return Option.None
         }
     }
     let diffs: Vec<git.diff.FileDiff> = try {
@@ -721,17 +700,15 @@ pub fn pkg_commit_file_diff(
         return Option.None
     }
     let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
-    let repo: git.Repo = match opened {
-        .Some(r) => r,
-        .None => return Option.None,
+    let .Some(repo) = move opened else {
+        return Option.None
     }
     if repo.bare {
         return Option.None
     }
     let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
-    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-        .Some(c) => c,
-        .None => return Option.None,
+    let .Some(cfg) = move cfg_opt else {
+        return Option.None
     }
     if !cfg.ok_diff() {
         return Option.None
@@ -743,14 +720,15 @@ pub fn pkg_commit_file_diff(
         return Option.None
     }
     let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
-    let store: git.object.Store = match store_opt {
-        .Some(s) => s,
-        .None => return Option.None,
+    let .Some(store) = move store_opt else {
+        return Option.None
     }
     let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
-    match abbrev_opt {
-        .Some(a) => if a != 7u64 { return Option.None },
-        .None => return Option.None,
+    let .Some(a) = abbrev_opt else {
+        return Option.None
+    }
+    if a != 7u64 {
+        return Option.None
     }
     let resolved: Option<(git.Oid, git.object.Commit)> = try {
         let oid: git.Oid = git.rev.rev_parse(repo, mut store, commit.clone())?
@@ -758,9 +736,8 @@ pub fn pkg_commit_file_diff(
     } catch {
         _ => Option.None,
     }
-    let target: (git.Oid, git.object.Commit) = match resolved {
-        .Some(p) => p,
-        .None => return Option.None,
+    let .Some(target) = move resolved else {
+        return Option.None
     }
     let old_tree: Option<git.Oid> = if target.1.parents.len() == 0u64 {
         Option.None
@@ -770,9 +747,10 @@ pub fn pkg_commit_file_diff(
         } catch {
             _ => return Option.None,
         }
-        match parent_opt {
-            .Some(p) => Option.Some(p.tree),
-            .None => return Option.None,
+        if parent_opt is .Some(p) {
+            Option.Some(p.tree)
+        } else {
+            return Option.None
         }
     }
     let diffs: Vec<git.diff.FileDiff> = try {
@@ -814,21 +792,23 @@ pub fn pkg_commit_file_diff(
                 return Option.None
             }
         }
-        let old_buf: Vec<u8> = match old_oid.clone() {
-            .Some(id) => try {
-                store.read_blob(id)?
+        let old_buf: Vec<u8> = if old_oid is .Some(id) {
+            try {
+                store.read_blob(id.clone())?
             } catch {
                 _ => return Option.None,
-            },
-            .None => Vec.new(),
+            }
+        } else {
+            Vec.new()
         }
-        let new_buf: Vec<u8> = match new_oid.clone() {
-            .Some(id) => try {
-                store.read_blob(id)?
+        let new_buf: Vec<u8> = if new_oid is .Some(id) {
+            try {
+                store.read_blob(id.clone())?
             } catch {
                 _ => return Option.None,
-            },
-            .None => Vec.new(),
+            }
+        } else {
+            Vec.new()
         }
         let mode_only: bool = d.old_mode != 0u32 && d.new_mode != 0u32
             && d.old_mode != d.new_mode && old_oid is .Some(_) && old_oid == new_oid
@@ -856,17 +836,15 @@ pub fn pkg_commit_file_diff(
 /// `pkg/git` path for `commit_message_work` (`git log -n 1 --format=%B`).
 pub fn pkg_commit_message(root: str, commit: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
-    let repo: git.Repo = match opened {
-        .Some(r) => r,
-        .None => return Option.None,
+    let .Some(repo) = move opened else {
+        return Option.None
     }
     if repo.bare {
         return Option.None
     }
     let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
-    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
-        .Some(c) => c,
-        .None => return Option.None,
+    let .Some(cfg) = move cfg_opt else {
+        return Option.None
     }
     if !cfg.ok_common() {
         return Option.None
@@ -875,9 +853,8 @@ pub fn pkg_commit_message(root: str, commit: str) -> Option<str> needs { std.sys
         return Option.None
     }
     let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
-    let store: git.object.Store = match store_opt {
-        .Some(s) => s,
-        .None => return Option.None,
+    let .Some(store) = move store_opt else {
+        return Option.None
     }
     let resolved: Option<(git.Oid, git.object.Commit)> = try {
         let oid: git.Oid = git.rev.rev_parse(repo, mut store, commit.clone())?
@@ -885,9 +862,8 @@ pub fn pkg_commit_message(root: str, commit: str) -> Option<str> needs { std.sys
     } catch {
         _ => Option.None,
     }
-    let target: (git.Oid, git.object.Commit) = match resolved {
-        .Some(p) => p,
-        .None => return Option.None,
+    let .Some(target) = move resolved else {
+        return Option.None
     }
     let raw_obj: git.object.Object = try {
         store.read(target.0)?
@@ -962,19 +938,19 @@ priv fn rebase(
         mut runner, root, ["rev-parse", "--verify", "HEAD"].to_vec(),
     )?
     let head: str = std.text.trim(std.bytes.Bytes.into_str_lossy(move head_bytes))
-    let newest: Option<str> = match state.history.commits.get_cloned(0u64) {
-        .Some(c) => Option.Some(c.hash),
-        .None => Option.None,
+    let newest: Option<str> = if state.history.commits.get_cloned(0u64) is .Some(c) {
+        Option.Some(c.hash.clone())
+    } else {
+        Option.None
     }
-    match newest {
-        .Some(h) => if h != head {
-            fail fiveed.git.process.GitError.HistoryChanged
-        },
-        .None => fail fiveed.git.process.GitError.HistoryChanged,
+    let .Some(h) = newest else {
+        fail fiveed.git.process.GitError.HistoryChanged
     }
-    let index: u64 = match Info.find(state.history, commit) {
-        .Some(i) => i,
-        .None => fail fiveed.git.process.GitError.HistoryChanged,
+    if h != head {
+        fail fiveed.git.process.GitError.HistoryChanged
+    }
+    let .Some(index) = Info.find(state.history, commit) else {
+        fail fiveed.git.process.GitError.HistoryChanged
     }
     if step is .Newer && index == 0u64 {
         fail fiveed.git.process.GitError.Failed { message: "That is the newest commit" }
