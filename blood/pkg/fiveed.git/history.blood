@@ -908,10 +908,7 @@ pub fn log_traced(
     count: u64,
     graph: bool,
     mut rows: Vec<fiveed.git.model.Row>,
-) -> (Info, bool) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> (Info, bool) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     if pkg_log(root, count, graph, mut rows) is .Some(info) {
         return (info, true)
     }
@@ -936,10 +933,7 @@ pub fn log(
     count: u64,
     graph: bool,
     mut rows: Vec<fiveed.git.model.Row>,
-) -> Info needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> Info needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let traced: (Info, bool) = log_traced(mut runner, root, count, graph, mut rows)?
     traced.0
 }
@@ -948,10 +942,7 @@ pub fn log(
 pub fn reflog_subject(
     mut runner: fiveed.git.process.Runner,
     root: str,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = ["reflog", "--no-show-signature", "-n", "1", "--format=%gs"].to_vec()
     let bytes: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, args)?
     std.text.trim(std.bytes.Bytes.into_str_lossy(move bytes))
@@ -965,10 +956,7 @@ priv fn rebase(
     state: fiveed.git.model.Snapshot,
     commit: str,
     step: Step,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     let commit: str = checked_commit(commit)?
     let head_bytes: std.bytes.Bytes = fiveed.git.process.run_read(
         mut runner, root, ["rev-parse", "--verify", "HEAD"].to_vec(),
@@ -1101,10 +1089,7 @@ pub fn Edit.run(
     mut runner: fiveed.git.process.Runner,
     root: str,
     state: fiveed.git.model.Snapshot,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     match edit {
         .Rebase { commit, step } => rebase(mut runner, root, state, commit, step)?,
         .Checkout { commit } => {
@@ -1264,10 +1249,7 @@ pub fn commit_files_work(
     mut runner: fiveed.git.process.Runner,
     root: str,
     commit: str,
-) -> Vec<fiveed.git.model.Row> needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> Vec<fiveed.git.model.Row> needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
     if pkg_commit_files(root, name.clone()) is .Some(rows) {
         return rows
@@ -1286,10 +1268,7 @@ pub fn commit_file_diff_work(
     root: str,
     commit: str,
     path: str,
-) -> fiveed.git.model.Preview needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.model.Preview needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
     if pkg_commit_file_diff(root, name.clone(), path.clone()) is .Some(bytes) {
         return fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() }
@@ -1307,10 +1286,7 @@ pub fn commit_message_work(
     mut runner: fiveed.git.process.Runner,
     root: str,
     commit: str,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
     if pkg_commit_message(root, name.clone()) is .Some(message) {
         return message
@@ -1326,9 +1302,7 @@ pub fn commit_message_work(
 pub fn Snapshot.commit_files(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
-) -> fiveed.git.repo.Task<Vec<fiveed.git.model.Row>> needs {
-    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} {
+) -> fiveed.git.repo.Task<Vec<fiveed.git.model.Row>> needs { fiveed.git.process.GitSys, std.sys.Fs, std.tasks.Tasks } {
     let result: Result<Vec<fiveed.git.model.Row>, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
         defer fiveed.git.process.Runner.close(move runner)
@@ -1344,9 +1318,7 @@ pub fn Snapshot.commit_file_diff(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
     path: str,
-) -> fiveed.git.repo.Task<fiveed.git.model.Preview> needs {
-    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} {
+) -> fiveed.git.repo.Task<fiveed.git.model.Preview> needs { fiveed.git.process.GitSys, std.sys.Fs, std.tasks.Tasks } {
     let result: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
         defer fiveed.git.process.Runner.close(move runner)
@@ -1361,9 +1333,7 @@ pub fn Snapshot.commit_file_diff(
 pub fn Snapshot.commit_message(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
-) -> fiveed.git.repo.Task<str> needs {
-    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} {
+) -> fiveed.git.repo.Task<str> needs { fiveed.git.process.GitSys, std.sys.Fs, std.tasks.Tasks } {
     let result: Result<str, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
         defer fiveed.git.process.Runner.close(move runner)

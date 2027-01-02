@@ -254,10 +254,7 @@ pub fn Repository.refresh(
     repo: Repository,
     count: u64,
     graph: bool,
-) -> fiveed.git.model.Snapshot needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.model.Snapshot needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(repo.cancel))
     defer fiveed.git.process.Runner.close(move runner)
     repo_refresh(repo, mut runner, count, graph)?
@@ -266,10 +263,7 @@ pub fn Repository.refresh(
 pub fn Repository.preview(
     repo: Repository,
     item: fiveed.git.model.Item,
-) -> fiveed.git.model.Preview needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.model.Preview needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(repo.cancel))
     defer fiveed.git.process.Runner.close(move runner)
     repo_preview(repo, mut runner, item)?
@@ -279,20 +273,14 @@ pub fn Repository.execute(
     repo: Repository,
     action: fiveed.git.model.Action,
     state: fiveed.git.model.Snapshot,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(repo.cancel))
     defer fiveed.git.process.Runner.close(move runner)
     repo_execute(repo, mut runner, action, state)?
 }
 
 /// Refresh with `git log --graph` lanes in the commit labels if `graph`.
-pub fn refresh_graph(dir: str, count: u64, graph: bool) -> Task<fiveed.git.model.Snapshot> needs {
-    std.sys.Env,
-    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} {
+pub fn refresh_graph(dir: str, count: u64, graph: bool) -> Task<fiveed.git.model.Snapshot> needs { fiveed.git.process.GitSys, std.sys.Fs, std.tasks.Tasks } {
     let cancel = std.tasks.CancelSource.new()
     let result: Result<fiveed.git.model.Snapshot, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(cancel))
@@ -310,10 +298,7 @@ pub fn refresh_graph(dir: str, count: u64, graph: bool) -> Task<fiveed.git.model
 pub fn Snapshot.preview(
     snapshot: fiveed.git.model.Snapshot,
     item: fiveed.git.model.Item,
-) -> Task<fiveed.git.model.Preview> needs {
-    std.sys.Env,
-    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} {
+) -> Task<fiveed.git.model.Preview> needs { fiveed.git.process.GitSys, std.sys.Fs, std.tasks.Tasks } {
     let cancel = std.tasks.CancelSource.new()
     let result: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.share(cancel))
@@ -330,10 +315,7 @@ pub fn Snapshot.preview(
 pub fn Snapshot.execute(
     snapshot: fiveed.git.model.Snapshot,
     action: fiveed.git.model.Action,
-) -> Task<str> needs {
-    std.sys.Env,
-    std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} {
+) -> Task<str> needs { fiveed.git.process.GitSys, std.sys.Fs, std.tasks.Tasks } {
     let is_fetch: bool = match action.clone() {
         .Refs { action: .Fetch } => true,
         _ => false,
@@ -409,10 +391,7 @@ priv fn hash_name(h: str) -> str fails { fiveed.git.process.GitError } {
     h.clone()
 }
 
-priv fn discover(mut runner: fiveed.git.process.Runner, dir: str) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+priv fn discover(mut runner: fiveed.git.process.Runner, dir: str) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     let root: str = fiveed.git.process.run_read_text(mut runner, dir, ["rev-parse", "--show-toplevel"])?
     if root.len() > 0u64 && root.byte(root.len() - 1u64) == 10u8 {
         root = root[0u64..root.len() - 1u64].clone()
@@ -557,10 +536,7 @@ priv fn parse_porcelain_status(raw: str) -> (str, Vec<fiveed.git.model.Row>) fai
 priv fn read_status(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
-) -> (str, bool, Vec<fiveed.git.model.Row>) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> (str, bool, Vec<fiveed.git.model.Row>) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     match pkg_status(repo.root) {
         .Some(found) => found,
         .None => {
@@ -581,10 +557,7 @@ priv fn read_log(
     count: u64,
     graph: bool,
     mut lists: fiveed.git.model.Lists,
-) -> fiveed.git.history.Info needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.history.Info needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let traced: (fiveed.git.history.Info, bool) =
         read_log_traced(repo, mut runner, count, graph, mut lists)?
     traced.0
@@ -597,10 +570,7 @@ pub fn read_log_traced(
     count: u64,
     graph: bool,
     mut lists: fiveed.git.model.Lists,
-) -> (fiveed.git.history.Info, bool) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> (fiveed.git.history.Info, bool) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let pkg_rows: Vec<fiveed.git.model.Row> = Vec.new()
     if fiveed.git.history.pkg_log(
         repo.root.clone(), count, graph, mut pkg_rows,
@@ -662,10 +632,7 @@ priv fn repo_refresh(
     mut runner: fiveed.git.process.Runner,
     count: u64,
     graph: bool,
-) -> fiveed.git.model.Snapshot needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.model.Snapshot needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let (head, unborn, file_rows) = read_status(repo, mut runner)?
     let lists: fiveed.git.model.Lists = fiveed.git.model.Lists.new()
     lists.push(fiveed.git.model.ListKind.Status, fiveed.git.model.Row {
@@ -857,10 +824,7 @@ priv fn read_refs_porcelain(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
     mut state: fiveed.git.model.Snapshot,
-) -> fiveed.git.refs.Info needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.refs.Info needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let info: fiveed.git.refs.Info = fiveed.git.refs.Info.new()
     let remotes_raw: str = fiveed.git.process.run_read_text(mut runner, repo.root, ["remote"])?
     for line in std.text.lines(remotes_raw) {
@@ -986,10 +950,7 @@ priv fn read_refs(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
     mut state: fiveed.git.model.Snapshot,
-) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let now_s: i64 = std.time.wall_ns() / 1_000_000_000i64
     let info: fiveed.git.refs.Info = match fiveed.git.refs.pkg_read(repo.root.clone(), now_s) {
         .Some(p) => fiveed.git.refs.apply_pkg(mut state, p),
@@ -1075,10 +1036,7 @@ priv fn read_history(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
     mut state: fiveed.git.model.Snapshot,
-) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     if !state.unborn {
         let subject_opt: Option<str> = try {
             let raw: str = fiveed.git.process.run_read_text(
@@ -1099,10 +1057,7 @@ priv fn read_ops(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
     mut state: fiveed.git.model.Snapshot,
-) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let (found, superproject) = detect_op_with_super(repo, mut runner)?
     state.in_progress = found
     state.refs.superproject = superproject
@@ -1124,10 +1079,7 @@ priv fn repo_preview(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
     item: fiveed.git.model.Item,
-) -> fiveed.git.model.Preview needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.model.Preview needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     match item {
         .Submodule { .. } | .Remote { .. } | .Tag { .. } | .Worktree { .. } => {
             return refs_preview(repo, mut runner, item)?
@@ -1443,9 +1395,7 @@ priv fn diff_change(
     mut runner: fiveed.git.process.Runner,
     change: fiveed.git.model.Change,
     staged: bool,
-) -> std.bytes.Bytes needs {
-    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> std.bytes.Bytes needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     if pkg_diff_change(repo.root.clone(), change.clone(), staged) is .Some(bytes) {
         return bytes
     }
@@ -1494,10 +1444,7 @@ priv fn refs_preview(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
     item: fiveed.git.model.Item,
-) -> fiveed.git.model.Preview needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> fiveed.git.model.Preview needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     match item {
         .Remote { name } | .Tag { name } => {
             let tag: bool = item is .Tag { .. }
@@ -1555,10 +1502,7 @@ priv fn repo_execute(
     mut runner: fiveed.git.process.Runner,
     action: fiveed.git.model.Action,
     state: fiveed.git.model.Snapshot,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     // Stash positions are mutable. Reject a selection that was displaced by a
     // concurrent stash operation since the last refresh.
     match action {
@@ -1653,10 +1597,7 @@ priv fn check_stash_position(
     mut runner: fiveed.git.process.Runner,
     state: fiveed.git.model.Snapshot,
     key: str,
-) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     let id_raw: str = fiveed.git.process.run_read_text(
         mut runner, repo.root, ["rev-parse", "--verify", "--end-of-options", fiveed.git.model.check_ref(key)?],
     )?
@@ -1677,10 +1618,7 @@ priv fn run_ref_action(
     mut runner: fiveed.git.process.Runner,
     state: fiveed.git.model.Snapshot,
     action: fiveed.git.refs.RefAction,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = match action {
         .Delete { name } => ["branch", "-d", "--", fiveed.git.model.check_ref(name)?],
         .Switch { name } => ["switch", "--", fiveed.git.model.check_ref(name)?],
@@ -1799,10 +1737,7 @@ priv fn run_edit(
     mut runner: fiveed.git.process.Runner,
     state: fiveed.git.model.Snapshot,
     edit: fiveed.git.history.Edit,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     match edit {
         .Rebase { commit, step } => rebase_edit(repo, mut runner, state, commit, step)?,
         .Checkout { commit } => fiveed.git.process.run_write(
@@ -1871,10 +1806,7 @@ priv fn rebase_edit(
     state: fiveed.git.model.Snapshot,
     commit: str,
     step: fiveed.git.history.Step,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     let commit_hash: str = hash_name(commit)?
     let head_raw: str = fiveed.git.process.run_read_text(mut runner, repo.root, ["rev-parse", "--verify", "HEAD"])?
     let head: str = std.text.trim(head_raw)
@@ -2009,10 +1941,7 @@ priv fn run_op_action(
     mut runner: fiveed.git.process.Runner,
     state: fiveed.git.model.Snapshot,
     action: fiveed.git.ops.OpAction,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     match action {
         .Continue | .Abort | .Skip => {
             let detected: Option<fiveed.git.ops.Op> = detect_op(repo, mut runner)?
@@ -2041,10 +1970,7 @@ priv fn run_op_action(
 priv fn detect_op(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
-) -> Option<fiveed.git.ops.Op> needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> Option<fiveed.git.ops.Op> needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     let (found, _superproject) = detect_op_with_super(repo, mut runner)?
     found
 }
@@ -2052,10 +1978,7 @@ priv fn detect_op(
 priv fn detect_op_with_super(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
-) -> (Option<fiveed.git.ops.Op>, Option<str>) needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> (Option<fiveed.git.ops.Op>, Option<str>) needs { fiveed.git.process.GitSys, std.sys.Fs } fails { fiveed.git.process.GitError } {
     if fiveed.git.ops.pkg_detect(repo.root.clone()) is .Some(found) {
         return found
     }
@@ -2111,10 +2034,7 @@ priv fn discard_change(
     mut runner: fiveed.git.process.Runner,
     state: fiveed.git.model.Snapshot,
     change: fiveed.git.model.Change,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     if change.status is .Untracked {
         return fiveed.git.process.run_write(mut runner, repo.root, ["clean", "-f", "-q", "--", change.path.clone()], Option.None)?
     }
@@ -2140,10 +2060,7 @@ priv fn restore_path(
     repo: Repository,
     mut runner: fiveed.git.process.Runner,
     path: str,
-) -> str needs {
-    std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
+) -> str needs { fiveed.git.process.GitSys } fails { fiveed.git.process.GitError } {
     fiveed.git.process.run_write(
         mut runner,
         repo.root,

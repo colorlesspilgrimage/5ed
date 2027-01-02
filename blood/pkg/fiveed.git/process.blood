@@ -11,6 +11,11 @@
 //! Test: blood/pkg/fiveed.git/tests/process_test.blood
 namespace fiveed.git.process
 
+/// Every capability a git read or write needs.
+pub layer GitSys = {
+    fiveed.proc.ProcSys, std.sys.Clock, std.sys.Env, std.sys.Process,
+}
+
 /// Typed failure causes for Git commands and repository operations.
 @derive(Eq, Show)
 pub enum GitError {
@@ -135,9 +140,7 @@ pub fn Runner.spawn_write(
     mut r: Runner,
     dir: str,
     args: [str],
-) -> PendingChild needs {
-    std.sys.Process, std.sys.Clock, std.sys.Env, fiveed.proc.ProcSys
-} fails { GitError } {
+) -> PendingChild needs { GitSys } fails { GitError } {
     if r.cancel.is_cancelled() {
         fail GitError.Cancelled
     }
@@ -287,7 +290,7 @@ pub fn Runner.run(
     args: [str],
     input: Option<[u8]>,
     write: bool,
-) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+) -> Output needs { GitSys } fails { GitError } {
     let env: Vec<(str, str)> = Vec.new<(str, str)>()
     r.run_with(dir, args, input, write, env.view_of())?
 }
@@ -300,7 +303,7 @@ pub fn Runner.run_with(
     input: Option<[u8]>,
     write: bool,
     env: [(str, str)],
-) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+) -> Output needs { GitSys } fails { GitError } {
     if r.cancel.is_cancelled() {
         fail GitError.Cancelled
     }
@@ -375,9 +378,7 @@ pub fn run_read(
     mut runner: Runner,
     dir: str,
     args: [str],
-) -> std.bytes.Bytes needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { GitError } {
+) -> std.bytes.Bytes needs { GitSys } fails { GitError } {
     let out: Output = Runner.run(mut runner, dir, args, Option.None, false)?
     if out.status != 0i32 {
         fail GitError.Failed { message: out.error }
@@ -390,9 +391,7 @@ pub fn run_read_text(
     mut runner: Runner,
     dir: str,
     args: [str],
-) -> str needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { GitError } {
+) -> str needs { GitSys } fails { GitError } {
     let bytes: std.bytes.Bytes = run_read(mut runner, dir, args)?
     bytes.into_str_lossy()
 }
@@ -404,9 +403,7 @@ pub fn read_optional(
     mut runner: Runner,
     dir: str,
     args: [str],
-) -> Option<std.bytes.Bytes> needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} {
+) -> Option<std.bytes.Bytes> needs { GitSys } {
     let res: Result<Output, GitError> = try Runner.run(mut runner, dir, args, Option.None, false)
     match res {
         .Ok(out) => if out.status == 0i32 { Option.Some(out.bytes) } else { Option.None },
@@ -420,9 +417,7 @@ pub fn run_write(
     dir: str,
     args: [str],
     input: Option<std.bytes.Bytes>,
-) -> str needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { GitError } {
+) -> str needs { GitSys } fails { GitError } {
     let out: Output = match input {
         .Some(bytes) => Runner.run(mut runner, dir, args, Option.Some(bytes.view_of()), true)?,
         .None => Runner.run(mut runner, dir, args, Option.None, true)?,
@@ -447,9 +442,7 @@ pub fn run_write_env(
     args: [str],
     input: Option<std.bytes.Bytes>,
     env: [(str, str)],
-) -> str needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { GitError } {
+) -> str needs { GitSys } fails { GitError } {
     let out: Output = match input {
         .Some(bytes) => Runner.run_with(
             mut runner, dir, args, Option.Some(bytes.view_of()), true, env,
@@ -939,7 +932,7 @@ priv fn filter_overrides(
     dir: str,
     vars: [(str, str)],
     cancel: std.tasks.CancelSource,
-) -> Vec<(str, str)> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+) -> Vec<(str, str)> needs { GitSys } fails { GitError } {
     let names: Vec<str> = local_filter_names(dir, vars, cancel)?
     let subs: Vec<str> = initialized_submodules(dir, vars, cancel)
     for sub_dir in subs {
@@ -965,7 +958,7 @@ priv fn local_filter_names(
     dir: str,
     vars: [(str, str)],
     cancel: std.tasks.CancelSource,
-) -> Vec<str> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+) -> Vec<str> needs { GitSys } fails { GitError } {
     let query: Vec<str> = Vec.new<str>()
     query.push("config".clone())
     query.push("--includes".clone())
@@ -991,7 +984,7 @@ priv fn initialized_submodules(
     dir: str,
     vars: [(str, str)],
     cancel: std.tasks.CancelSource,
-) -> Vec<str> needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } {
+) -> Vec<str> needs { GitSys } {
     let dirs: Vec<str> = Vec.new<str>()
     let query: Vec<str> = Vec.new<str>()
     query.push("config".clone())
@@ -1051,7 +1044,7 @@ priv fn run_read_query(
     vars: [(str, str)],
     args: [str],
     cancel: std.tasks.CancelSource,
-) -> Output needs { std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys, std.sys.Env } fails { GitError } {
+) -> Output needs { GitSys } fails { GitError } {
     let cmd: std.sys.Command = git_command(dir, overlay_env(vars), args)
     let handle: Option<std.tasks.CancelSource> = Option.Some(std.tasks.CancelSource.share(cancel))
     run_exec(cmd, Option.None, std.time.seconds(5i64), 1u64 << 20u64, true, false, handle)?
