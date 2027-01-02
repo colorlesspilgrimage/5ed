@@ -1,0 +1,683 @@
+//! M4 follow-up parity tests: the `pkg/git` read paths in
+//! `fiveed.git.history`, `fiveed.git.refs`, `fiveed.git.repo` and
+//! `fiveed.git.ops` must produce the same rows, info fields and patches as
+//! the bounded porcelain runner, and must fall back to it on the cases the
+//! probe showed `pkg/git` cannot reproduce (merge history, guarded config,
+//! split index, rename pairing, linked worktrees).
+namespace fiveed.git.parity_reads
+
+priv fn exit_ok(out: std.sys.Output) -> bool {
+    match out.status {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+priv fn git_out(
+    root: str,
+    args: [str],
+) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd: std.sys.Command = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, root)
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn git(root: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: std.sys.Output = git_out(root, args)?
+    assert exit_ok(out)
+    out.stdout.clone()
+}
+
+priv fn git_ok(root: str, args: [str]) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    exit_ok(git_out(root, args)?)
+}
+
+priv fn write(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(content))?
+}
+
+/// Points HOME / XDG / GIT_CONFIG_* at an empty directory so the effective
+/// config is the repository's own, as on a clean machine.
+priv fn isolate(base: str) needs { std.sys.Env.TestControl } {
+    std.sys.Env.Test.set("HOME", base.clone())
+    std.sys.Env.Test.set("XDG_CONFIG_HOME", "${base}/xdg")
+    std.sys.Env.Test.set("GIT_CONFIG_GLOBAL", "${base}/no-global.cfg")
+    std.sys.Env.Test.set("GIT_CONFIG_SYSTEM", "${base}/no-system.cfg")
+}
+
+priv fn configure(root: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    assert git_ok(root.clone(), ["config", "user.name", "Tests"])?
+    assert git_ok(root.clone(), ["config", "user.email", "tests@example.invalid"])?
+    assert git_ok(root.clone(), ["config", "commit.gpgsign", "false"])?
+    assert git_ok(root.clone(), ["config", "tag.gpgsign", "false"])?
+    assert git_ok(root.clone(), ["config", "core.hooksPath", "/dev/null"])?
+    assert git_ok(root.clone(), ["config", "protocol.file.allow", "always"])?
+}
+
+priv fn init_at(root: str) needs {
+    std.sys.Process, std.sys.Fs
+} fails { std.sys.IoError } {
+    std.sys.Fs.create_dir(root)?
+    assert git_ok(root.clone(), ["init", "-q", "-b", "main"])?
+    configure(root)?
+}
+
+priv fn commit(root: str, file: str, content: str) needs {
+    std.sys.Process, std.sys.Fs
+} fails { std.sys.IoError } {
+    write("${root}/${file}", content)?
+    assert git_ok(root.clone(), ["add", "--", file.clone()])?
+    assert git_ok(root.clone(), ["commit", "-q", "-m", file.clone()])?
+}
+
+priv fn wait<T: ?Discard + std.Portable + fiveed.git.repo.TaskFinish>(
+    mut task: fiveed.git.repo.Task<T>,
+) -> Result<T, fiveed.git.process.GitError> needs {
+    std.sys.Clock, std.sys.Process, fiveed.proc.ProcSys
+} {
+    let tries: u64 = 0u64
+    while tries < 30000u64 {
+        match fiveed.git.repo.Task.poll(mut task) {
+            .Some(result) => return result,
+            .None => std.time.sleep(std.time.millis(1i64)),
+        }
+        tries = tries + 1u64
+    }
+    Result.Err(fiveed.git.process.GitError.TimedOut)
+}
+
+priv fn snapshot(
+    root: str,
+) -> fiveed.git.model.Snapshot needs {
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let task: fiveed.git.repo.Task<fiveed.git.model.Snapshot> = fiveed.git.repo.refresh_graph(
+        root, 100u64, false,
+    )
+    let result: Result<fiveed.git.model.Snapshot, fiveed.git.process.GitError> = wait(mut task)
+    fiveed.git.repo.Task.close(move task)
+    result?
+}
+
+/// The labels and `current` flags of one list, one per line.
+priv fn list_signature(
+    s: fiveed.git.model.Snapshot,
+    kind: fiveed.git.model.ListKind,
+) -> str {
+    let out: str = ""
+    for row in fiveed.git.model.Lists.get(s.lists, kind.clone()) {
+        let mark: str = if row.current { "*" } else { "-" }
+        if out.len() > 0u64 {
+            std.text.push(mut out, "\n")
+        }
+        std.text.push(mut out, "${mark}${row.label}")
+    }
+    out
+}
+
+/// `refs.Info` fields other than `superproject` / `uninitialized`.
+priv fn refs_signature(s: fiveed.git.model.Snapshot) -> str {
+    let b: str = match s.refs.branch.clone() {
+        .Some(x) => x,
+        .None => "<none>",
+    }
+    let u: str = match s.refs.upstream.clone() {
+        .Some(x) => x,
+        .None => "<none>",
+    }
+    let r: str = match s.refs.upstream_remote.clone() {
+        .Some(x) => x,
+        .None => "<none>",
+    }
+    let remotes: str = ""
+    for name in s.refs.remotes {
+        if remotes.len() > 0u64 {
+            std.text.push(mut remotes, ",")
+        }
+        std.text.push(mut remotes, name.clone())
+    }
+    "${b}|${u}|${r}|${s.refs.ahead}|${s.refs.behind}|${s.refs.gone}|${remotes}"
+}
+
+priv fn history_signature(info: fiveed.git.history.Info) -> str {
+    let out: str = ""
+    for c in info.commits {
+        if out.len() > 0u64 {
+            std.text.push(mut out, "\n")
+        }
+        std.text.push(mut out, "${c.hash}|${c.short}|${c.parents}|${c.refs}|${c.subject}")
+    }
+    out
+}
+
+/// One `log_traced` call with its own runner, closed before returning.
+priv fn log_once(
+    root: str,
+    count: u64,
+    graph: bool,
+) -> Result<(fiveed.git.history.Info, bool, Vec<fiveed.git.model.Row>), fiveed.git.process.GitError> needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+    let rows: Vec<fiveed.git.model.Row> = Vec.new()
+    let res: Result<
+        (fiveed.git.history.Info, bool, Vec<fiveed.git.model.Row>),
+        fiveed.git.process.GitError,
+    > = try {
+        let pair: (fiveed.git.history.Info, bool) = fiveed.git.history.log_traced(
+            mut runner, root, count, graph, mut rows,
+        )?
+        Result.Ok((pair.0, pair.1, rows))
+    } catch {
+        e => Result.Err(e),
+    }
+    fiveed.git.process.Runner.close(move runner)
+    res
+}
+
+/// One `detect_with_super` call with its own runner.
+priv fn detect_once(
+    root: str,
+) -> Result<(Option<fiveed.git.ops.Op>, Option<str>), fiveed.git.process.GitError> needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+    let res: Result<(Option<fiveed.git.ops.Op>, Option<str>), fiveed.git.process.GitError> = try {
+        Result.Ok(fiveed.git.ops.detect_with_super(mut runner, root)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    fiveed.git.process.Runner.close(move runner)
+    res
+}
+
+priv fn commit_files_once(
+    root: str,
+    commit: str,
+) -> Result<Vec<fiveed.git.model.Row>, fiveed.git.process.GitError> needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+    let res: Result<Vec<fiveed.git.model.Row>, fiveed.git.process.GitError> = try {
+        Result.Ok(fiveed.git.history.commit_files_work(mut runner, root, commit)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    fiveed.git.process.Runner.close(move runner)
+    res
+}
+
+priv fn commit_message_once(
+    root: str,
+    commit: str,
+) -> Result<str, fiveed.git.process.GitError> needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+    let res: Result<str, fiveed.git.process.GitError> = try {
+        Result.Ok(fiveed.git.history.commit_message_work(mut runner, root, commit)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    fiveed.git.process.Runner.close(move runner)
+    res
+}
+
+priv fn commit_diff_once(
+    root: str,
+    commit: str,
+    path: str,
+) -> Result<fiveed.git.model.Preview, fiveed.git.process.GitError> needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} {
+    let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
+    let res: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> = try {
+        Result.Ok(fiveed.git.history.commit_file_diff_work(mut runner, root, commit, path)?)
+    } catch {
+        e => Result.Err(e),
+    }
+    fiveed.git.process.Runner.close(move runner)
+    res
+}
+
+// ---------------------------------------------------------------------------
+// Log walk
+// ---------------------------------------------------------------------------
+
+test "pkg/git log walk matches porcelain and falls back on merges" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let base: str = std.path.resolve(std.test.TempDir.keep(std.test.TempDir.with_prefix("fiveed-parity")?))?
+        isolate(base.clone())
+        let root: str = "${base}/repo"
+        init_at(root.clone())?
+        commit(root.clone(), "a", "a\n")?
+        commit(root.clone(), "b", "b\n")?
+        commit(root.clone(), "c", "c\n")?
+        commit(root.clone(), "d", "d\n")?
+        assert git_ok(root.clone(), ["tag", "v1"])?
+        assert git_ok(root.clone(), ["tag", "-a", "v2", "-m", "release two"])?
+        assert git_ok(root.clone(), ["branch", "feature"])?
+
+        // pkg/git path is taken on a clean, linear history.
+        let pkg_res: (fiveed.git.history.Info, bool, Vec<fiveed.git.model.Row>) =
+            log_once(root.clone(), 10u64, false)?
+        assert pkg_res.1
+        assert pkg_res.0.commits.len() == 4u64
+        assert pkg_res.2.len() == 4u64
+        let sig_pkg: str = history_signature(pkg_res.0.clone())
+        let rows_sig_pkg: str = ""
+        for row in pkg_res.2 {
+            if rows_sig_pkg.len() > 0u64 {
+                std.text.push(mut rows_sig_pkg, "\n")
+            }
+            std.text.push(mut rows_sig_pkg, row.label.clone())
+        }
+
+        // A guarded config key (`log.decorate`) forces the porcelain path;
+        // `git log` output is unchanged by it because `%D` is explicit.
+        assert git_ok(root.clone(), ["config", "log.decorate", "short"])?
+        let porc_res: (fiveed.git.history.Info, bool, Vec<fiveed.git.model.Row>) =
+            log_once(root.clone(), 10u64, false)?
+        assert !porc_res.1
+        assert git_ok(root.clone(), ["config", "--unset", "log.decorate"])?
+
+        let sig_porc: str = history_signature(porc_res.0.clone())
+        let rows_sig_porc: str = ""
+        for row in porc_res.2 {
+            if rows_sig_porc.len() > 0u64 {
+                std.text.push(mut rows_sig_porc, "\n")
+            }
+            std.text.push(mut rows_sig_porc, row.label.clone())
+        }
+        assert sig_pkg == sig_porc
+        assert rows_sig_pkg == rows_sig_porc
+        assert pkg_res.0.reflog is .None
+
+        // A merge in history makes `pkg_log` decline; the porcelain path
+        // still yields the same four-plus commits with graph-free labels.
+        assert git_ok(root.clone(), ["checkout", "-q", "-b", "side"])?
+        commit(root.clone(), "e", "e\n")?
+        assert git_ok(root.clone(), ["checkout", "-q", "main"])?
+        commit(root.clone(), "f", "f\n")?
+        assert git_ok(root.clone(), ["merge", "-q", "--no-ff", "-m", "merge side", "side"])?
+
+        let pkg_rows: Vec<fiveed.git.model.Row> = Vec.new()
+        assert fiveed.git.history.pkg_log(root.clone(), 10u64, false, mut pkg_rows) is .None
+        let merge_res: (fiveed.git.history.Info, bool, Vec<fiveed.git.model.Row>) =
+            log_once(root.clone(), 10u64, false)?
+        assert !merge_res.1
+        assert merge_res.0.commits.len() == 7u64
+        assert merge_res.2[0].label.contains("merge side")
+
+        // Graph mode always uses porcelain.
+        let graph_res: (fiveed.git.history.Info, bool, Vec<fiveed.git.model.Row>) =
+            log_once(root.clone(), 10u64, true)?
+        assert !graph_res.1
+        assert graph_res.0.commits.len() == 7u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Refs
+// ---------------------------------------------------------------------------
+
+test "pkg/git refs rows match porcelain and fall back on guarded config" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let base: str = std.path.resolve(std.test.TempDir.keep(std.test.TempDir.with_prefix("fiveed-parity")?))?
+        isolate(base.clone())
+        let up: str = "${base}/up"
+        let clone: str = "${base}/clone"
+        init_at(up.clone())?
+        commit(up.clone(), "one", "one\n")?
+        assert git_ok(up.clone(), ["branch", "feature"])?
+        assert git_ok(up.clone(), ["tag", "light"])?
+        assert git_ok(up.clone(), ["tag", "-a", "v1", "-m", "release one"])?
+        assert git_ok(base.clone(), ["clone", "-q", "up", "clone"])?
+        configure(clone.clone())?
+        assert git_ok(clone.clone(), ["fetch", "-q", "--tags"])?
+        // Diverged: one local commit ahead, one upstream commit behind.
+        commit(clone.clone(), "two", "two\n")?
+        commit(up.clone(), "three", "three\n")?
+        assert git_ok(up.clone(), ["branch", "remoteonly"])?
+        assert git_ok(clone.clone(), ["fetch", "-q", "origin"])?
+        // Local upstream (`remote = .`).
+        assert git_ok(clone.clone(), ["branch", "localup"])?
+        assert git_ok(clone.clone(), ["branch", "--set-upstream-to=main", "localup"])?
+        // Gone upstream.
+        assert git_ok(clone.clone(), ["branch", "gonebr"])?
+        assert git_ok(clone.clone(), ["config", "branch.gonebr.remote", "origin"])?
+        assert git_ok(clone.clone(), ["config", "branch.gonebr.merge", "refs/heads/nope"])?
+        // Symref `refs/remotes/origin/HEAD` must be skipped.
+        assert git_ok(clone.clone(), ["remote", "set-head", "origin", "-a"])?
+
+        let now_s: i64 = std.time.wall_ns() / 1_000_000_000i64
+        assert fiveed.git.refs.pkg_read(clone.clone(), now_s) is .Some(_)
+
+        let p: fiveed.git.model.Snapshot = snapshot(clone.clone())?
+        assert p.refs.branch is .Some(_)
+        match p.refs.branch.clone() {
+            .Some(b) => assert b == "main",
+            .None => assert false,
+        }
+        assert p.refs.ahead == 1u64 && p.refs.behind == 1u64
+        assert p.refs.upstream is .Some(_)
+
+        // Guarded config forces porcelain; `for-each-ref` output is unchanged.
+        assert git_ok(clone.clone(), ["config", "log.decorate", "short"])?
+        assert fiveed.git.refs.pkg_read(clone.clone(), now_s) is .None
+        let q: fiveed.git.model.Snapshot = snapshot(clone.clone())?
+        assert git_ok(clone.clone(), ["config", "--unset", "log.decorate"])?
+
+        assert list_signature(p.clone(), fiveed.git.model.ListKind.Branches)
+            == list_signature(q.clone(), fiveed.git.model.ListKind.Branches)
+        assert list_signature(p.clone(), fiveed.git.model.ListKind.Remotes)
+            == list_signature(q.clone(), fiveed.git.model.ListKind.Remotes)
+        assert list_signature(p.clone(), fiveed.git.model.ListKind.Tags)
+            == list_signature(q.clone(), fiveed.git.model.ListKind.Tags)
+        assert refs_signature(p.clone()) == refs_signature(q.clone())
+
+        // Spot checks on the fixture's expected labels.
+        let branches: str = list_signature(p.clone(), fiveed.git.model.ListKind.Branches)
+        assert branches.contains("* main  -> origin/main [ahead 1, behind 1]")
+        assert branches.contains("  localup  -> main")
+        assert branches.contains("  gonebr  -> origin/nope [gone]")
+        let remotes: str = list_signature(p.clone(), fiveed.git.model.ListKind.Remotes)
+        assert remotes.contains("origin/remoteonly")
+        assert !remotes.contains("origin/HEAD")
+        let tags: str = list_signature(p.clone(), fiveed.git.model.ListKind.Tags)
+        assert tags.contains("v1")
+        assert tags.contains("light")
+
+        // Detached HEAD: no starred branch, `Info.branch` is None.
+        assert git_ok(clone.clone(), ["checkout", "-q", "--detach", "HEAD"])?
+        let d1: fiveed.git.model.Snapshot = snapshot(clone.clone())?
+        assert d1.refs.branch is .None
+        assert git_ok(clone.clone(), ["config", "log.decorate", "short"])?
+        let d2: fiveed.git.model.Snapshot = snapshot(clone.clone())?
+        assert git_ok(clone.clone(), ["config", "--unset", "log.decorate"])?
+        assert list_signature(d1.clone(), fiveed.git.model.ListKind.Branches)
+            == list_signature(d2.clone(), fiveed.git.model.ListKind.Branches)
+        assert refs_signature(d1) == refs_signature(d2)
+
+        // `core.abbrev` is guarded too (auto length is not modelled).
+        assert git_ok(clone.clone(), ["config", "core.abbrev", "12"])?
+        assert fiveed.git.refs.pkg_read(clone.clone(), now_s) is .None
+        assert git_ok(clone.clone(), ["config", "--unset", "core.abbrev"])?
+
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Diff previews
+// ---------------------------------------------------------------------------
+
+test "pkg/git diff previews match porcelain and fall back on split index and renames" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let base: str = std.path.resolve(std.test.TempDir.keep(std.test.TempDir.with_prefix("fiveed-parity")?))?
+        isolate(base.clone())
+        let root: str = "${base}/repo"
+        init_at(root.clone())?
+        commit(root.clone(), "a.txt", "one\n")?
+        commit(root.clone(), "del.txt", "gone\n")?
+        commit(root.clone(), "old.txt", "old body\n")?
+        commit(root.clone(), "mode.sh", "#!/bin/sh\necho hi\n")?
+        // Working tree + index states covering the diff arms.
+        write("${root}/a.txt", "two\nthree\n")?
+        write("${root}/new.txt", "new\n")?
+        assert git_ok(root.clone(), ["add", "--", "new.txt"])?
+        write("${root}/untracked.txt", "u\n")?
+        std.sys.Fs.remove("${root}/del.txt")?
+        assert git_ok(root.clone(), ["update-index", "--chmod=+x", "mode.sh"])?
+        assert git_ok(root.clone(), ["mv", "old.txt", "renamed.txt"])?
+
+        // Porcelain reference: `diff.noprefix=false` is the default value but
+        // its presence in `[diff]` makes `pkg_diff_change` decline.
+        assert git_ok(root.clone(), ["config", "diff.noprefix", "false"])?
+        let s: fiveed.git.model.Snapshot = snapshot(root.clone())?
+        let items: Vec<fiveed.git.model.Item> = Vec.new()
+        let changes: Vec<fiveed.git.model.Change> = Vec.new()
+        let porc_work: Vec<std.bytes.Bytes> = Vec.new()
+        let porc_staged: Vec<std.bytes.Bytes> = Vec.new()
+        let saw_untracked: bool = false
+        let saw_modified: bool = false
+        let saw_rename: bool = false
+        let saw_deleted: bool = false
+        for row in fiveed.git.model.Lists.get(s.lists, fiveed.git.model.ListKind.Files) {
+            match row.item.clone() {
+                .File { change } => {
+                    let task: fiveed.git.repo.Task<fiveed.git.model.Preview> =
+                        fiveed.git.repo.Snapshot.preview(s.clone(), row.item.clone())
+                    let res: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> =
+                        wait(mut task)
+                    fiveed.git.repo.Task.close(move task)
+                    let preview: fiveed.git.model.Preview = res?
+                    items.push(row.item.clone())
+                    if change.status is .Untracked {
+                        saw_untracked = true
+                    } else {
+                        let st: fiveed.git.model.Stage =
+                            fiveed.git.model.Status.index(change.status.clone())
+                        let wt: fiveed.git.model.Stage =
+                            fiveed.git.model.Status.worktree(change.status.clone())
+                        if st is fiveed.git.model.Stage.Modified
+                            || wt is fiveed.git.model.Stage.Modified {
+                            saw_modified = true
+                        }
+                        if st is fiveed.git.model.Stage.Deleted
+                            || wt is fiveed.git.model.Stage.Deleted {
+                            saw_deleted = true
+                        }
+                        if st is fiveed.git.model.Stage.Renamed {
+                            saw_rename = true
+                        }
+                    }
+                    changes.push(change)
+                    porc_work.push(preview.work.clone())
+                    porc_staged.push(preview.staged.clone())
+                },
+                _ => (),
+            }
+        }
+        assert saw_untracked && saw_modified && saw_rename && saw_deleted
+        assert git_ok(root.clone(), ["config", "--unset", "diff.noprefix"])?
+
+        // Clean config: every change's patch comes from `pkg_diff_change`.
+        let i: u64 = 0u64
+        while i < changes.len() {
+            let c: fiveed.git.model.Change = changes[i].clone()
+            let w_opt: Option<std.bytes.Bytes> =
+                fiveed.git.repo.pkg_diff_change(root.clone(), c.clone(), false)
+            let s_opt: Option<std.bytes.Bytes> =
+                fiveed.git.repo.pkg_diff_change(root.clone(), c.clone(), true)
+            match w_opt {
+                .Some(w) => assert std.bytes.eq(w.view_of(), porc_work[i].view_of()),
+                .None => assert false,
+            }
+            match s_opt {
+                .Some(st) => assert std.bytes.eq(st.view_of(), porc_staged[i].view_of()),
+                .None => assert false,
+            }
+            i = i + 1u64
+        }
+
+        // Split index: `pkg_diff_change` declines and the porcelain preview
+        // still produces the same bytes.
+        assert git_ok(root.clone(), ["update-index", "--split-index"])?
+        let s2: fiveed.git.model.Snapshot = snapshot(root.clone())?
+        let split_work: Vec<std.bytes.Bytes> = Vec.new()
+        for row in fiveed.git.model.Lists.get(s2.lists, fiveed.git.model.ListKind.Files) {
+            match row.item.clone() {
+                .File { change } => {
+                    if !(change.status is .Untracked) {
+                        // Split index: tracked diffs need the index, which
+                        // `pkg/git` refuses, so they decline.
+                        assert fiveed.git.repo.pkg_diff_change(
+                            root.clone(), change.clone(), false,
+                        ) is .None
+                    }
+                    let task: fiveed.git.repo.Task<fiveed.git.model.Preview> =
+                        fiveed.git.repo.Snapshot.preview(s2.clone(), row.item.clone())
+                    let res: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> =
+                        wait(mut task)
+                    fiveed.git.repo.Task.close(move task)
+                    let preview: fiveed.git.model.Preview = res?
+                    split_work.push(preview.work.clone())
+                },
+                _ => (),
+            }
+        }
+        assert split_work.len() == porc_work.len()
+        assert std.bytes.eq(split_work[0].view_of(), porc_work[0].view_of())
+
+        // `core.abbrev` is guarded for diffs as well (index line length).
+        assert git_ok(root.clone(), ["config", "core.abbrev", "12"])?
+        assert fiveed.git.repo.pkg_diff_change(root.clone(), changes[0].clone(), false) is .None
+        assert git_ok(root.clone(), ["config", "--unset", "core.abbrev"])?
+
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Commit files / file diff / message
+// ---------------------------------------------------------------------------
+
+test "pkg/git commit reads match porcelain and rename commits fall back" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let base: str = std.path.resolve(std.test.TempDir.keep(std.test.TempDir.with_prefix("fiveed-parity")?))?
+        isolate(base.clone())
+        let root: str = "${base}/repo"
+        init_at(root.clone())?
+        commit(root.clone(), "a.txt", "one\n")?
+        commit(root.clone(), "b.txt", "two\n")?
+        let head: str = std.text.trim(git(root.clone(), ["rev-parse", "HEAD"])?)
+
+        // Linear commit: pkg paths return values.
+        match fiveed.git.history.pkg_commit_files(root.clone(), head.clone()) {
+            .Some(rows) => {
+                assert rows.len() == 1u64
+                assert rows[0].label.contains("A  b.txt")
+            },
+            .None => assert false,
+        }
+        match fiveed.git.history.pkg_commit_message(root.clone(), head.clone()) {
+            .Some(message) => assert message == "b.txt",
+            .None => assert false,
+        }
+        match fiveed.git.history.pkg_commit_file_diff(root.clone(), head.clone(), "b.txt") {
+            .Some(bytes) => assert bytes.into_str_lossy().contains("+two"),
+            .None => assert false,
+        }
+
+        // Force porcelain with a guarded key and compare all three outputs.
+        assert git_ok(root.clone(), ["config", "log.decorate", "short"])?
+        let porc_files: Vec<fiveed.git.model.Row> =
+            commit_files_once(root.clone(), head.clone())?
+        let porc_message: str = commit_message_once(root.clone(), head.clone())?
+        let porc_diff: fiveed.git.model.Preview =
+            commit_diff_once(root.clone(), head.clone(), "b.txt")?
+        assert git_ok(root.clone(), ["config", "--unset", "log.decorate"])?
+        let pkg_files: Vec<fiveed.git.model.Row> = Vec.new()
+        match fiveed.git.history.pkg_commit_files(root.clone(), head.clone()) {
+            .Some(rows) => pkg_files = rows,
+            .None => assert false,
+        }
+        let pkg_message: str = ""
+        match fiveed.git.history.pkg_commit_message(root.clone(), head.clone()) {
+            .Some(m) => pkg_message = m,
+            .None => assert false,
+        }
+        let pkg_diff: std.bytes.Bytes = std.bytes.Bytes.new()
+        match fiveed.git.history.pkg_commit_file_diff(root.clone(), head.clone(), "b.txt") {
+            .Some(b) => pkg_diff = b,
+            .None => assert false,
+        }
+        assert pkg_files.len() == porc_files.len()
+        assert pkg_files[0].label == porc_files[0].label
+        assert pkg_message == porc_message
+        assert std.bytes.eq(pkg_diff.view_of(), porc_diff.work.view_of())
+
+        // Rename commit: `pkg_commit_files` declines (rename pairing) and
+        // `commit_files_work` falls back to `git diff-tree -M`.
+        assert git_ok(root.clone(), ["mv", "a.txt", "moved.txt"])?
+        assert git_ok(root.clone(), ["commit", "-q", "-m", "rename a"])?
+        let rename_head: str = std.text.trim(git(root.clone(), ["rev-parse", "HEAD"])?)
+        assert fiveed.git.history.pkg_commit_files(root.clone(), rename_head.clone()) is .None
+        let rename_files: Vec<fiveed.git.model.Row> =
+            commit_files_once(root.clone(), rename_head.clone())?
+        assert rename_files.len() == 1u64
+        assert rename_files[0].label.contains("R")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Op detection
+// ---------------------------------------------------------------------------
+
+test "pkg/git op detection matches porcelain and falls back on linked worktrees" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let base: str = std.path.resolve(std.test.TempDir.keep(std.test.TempDir.with_prefix("fiveed-parity")?))?
+        isolate(base.clone())
+        let root: str = "${base}/repo"
+        init_at(root.clone())?
+        commit(root.clone(), "a.txt", "base\n")?
+        assert git_ok(root.clone(), ["checkout", "-q", "-b", "side"])?
+        commit(root.clone(), "a.txt", "side\n")?
+        assert git_ok(root.clone(), ["checkout", "-q", "main"])?
+        commit(root.clone(), "a.txt", "main\n")?
+
+        // Clean repo: pkg path says "no operation".
+        match fiveed.git.ops.pkg_detect(root.clone()) {
+            .Some(found) => {
+                assert found.0 is .None
+                assert found.1 is .None
+            },
+            .None => assert false,
+        }
+
+        // A real merge conflict leaves MERGE_HEAD behind.
+        assert !git_ok(root.clone(), ["merge", "-q", "--no-ff", "side"])?
+        match fiveed.git.ops.pkg_detect(root.clone()) {
+            .Some(found) => match found.0 {
+                .Some(op) => assert op is fiveed.git.ops.Op.Merge,
+                .None => assert false,
+            },
+            .None => assert false,
+        }
+        let found: (Option<fiveed.git.ops.Op>, Option<str>) = detect_once(root.clone())?
+        match found.0 {
+            .Some(op) => assert op is fiveed.git.ops.Op.Merge,
+            .None => assert false,
+        }
+        let s: fiveed.git.model.Snapshot = snapshot(root.clone())?
+        match s.in_progress {
+            .Some(op) => assert op is fiveed.git.ops.Op.Merge,
+            .None => assert false,
+        }
+        assert git_ok(root.clone(), ["merge", "--abort"])?
+        match fiveed.git.ops.pkg_detect(root.clone()) {
+            .Some(f) => assert f.0 is .None,
+            .None => assert false,
+        }
+
+        // Linked worktree: pkg detection declines (gitdir is not `.git`), the
+        // porcelain path still reports no operation.
+        assert git_ok(root.clone(), ["worktree", "add", "-q", "-b", "wtb", "../wt"])?
+        let wt: str = "${base}/wt"
+        assert fiveed.git.ops.pkg_detect(wt.clone()) is .None
+        let wt_found: (Option<fiveed.git.ops.Op>, Option<str>) = detect_once(wt.clone())?
+        assert wt_found.0 is .None
+        assert wt_found.1 is .None
+
+        // Bare repository: pkg detection declines, porcelain still works.
+        let bare: str = "${base}/bare.git"
+        assert git_ok(base.clone(), ["init", "-q", "--bare", "bare.git"])?
+        assert fiveed.git.ops.pkg_detect(bare.clone()) is .None
+        let bare_found: (Option<fiveed.git.ops.Op>, Option<str>) = detect_once(bare.clone())?
+        assert bare_found.0 is .None
+        assert bare_found.1 is .None
+    }
+}

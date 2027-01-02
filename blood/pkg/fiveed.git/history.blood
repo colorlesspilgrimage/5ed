@@ -337,17 +337,706 @@ priv fn write(
     "git ${command}  ${line}"
 }
 
+// ---------------------------------------------------------------------------
+// pkg/git read path (M4 follow-up)
+// ---------------------------------------------------------------------------
+
+/// One ref decoration for a commit: (commit hex, priority, date, refname,
+/// display text). Priority: HEAD (5) > tag (4) > stash (3) > remote (2) >
+/// local branch (1); within a kind git prints newest date first, then
+/// descending refname.
+priv fn collect_decorations(
+    repo: git.Repo,
+    mut store: git.object.Store,
+    head: git.Oid,
+    head_branch: Option<str>,
+) -> Option<Vec<(str, u64, i64, str, str)>> needs { std.sys.Fs } {
+    let decos: Vec<(str, u64, i64, str, str)> = Vec.new()
+    let head_hex: str = head.to_hex()
+    match head_branch.clone() {
+        .Some(b) => decos.push((head_hex, 5u64, 0i64, "HEAD".clone(), "HEAD -> ${b}".clone())),
+        .None => decos.push((head_hex, 5u64, 0i64, "HEAD".clone(), "HEAD".clone())),
+    }
+    // Tags: creatordate is the tagger date for annotated tags and the commit
+    // date for lightweight tags.
+    let tags: Vec<git.refs.Ref> = try {
+        git.refs.list_refs(repo, "refs/tags/")?
+    } catch {
+        _ => return Option.None,
+    }
+    for r in tags {
+        if fiveed.git.pkgread.has_lossy(r.name.clone()) {
+            return Option.None
+        }
+        let name: str = r.name[10u64..].clone()
+        let oid: git.Oid = match r.target {
+            .Direct { oid } => oid,
+            .Symbolic { .. } => return Option.None,
+        }
+        let peeled_opt: Option<(git.Oid, git.ObjectKind)> = try {
+            Option.Some(store.peel_non_tag(oid)?)
+        } catch {
+            _ => return Option.None,
+        }
+        let peeled: (git.Oid, git.ObjectKind) = match peeled_opt {
+            .Some(p) => p,
+            .None => return Option.None,
+        }
+        if !(peeled.1 is git.ObjectKind.Commit) {
+            return Option.None
+        }
+        let date: i64 = if oid == peeled.0 {
+            let c: git.object.Commit = try {
+                store.read_commit(peeled.0)?
+            } catch {
+                _ => return Option.None,
+            }
+            c.committer.timestamp
+        } else {
+            let tag_obj: git.object.Tag = try {
+                store.read_tag(oid)?
+            } catch {
+                _ => return Option.None,
+            }
+            match tag_obj.tagger {
+                .Some(sig) => sig.timestamp,
+                .None => return Option.None,
+            }
+        }
+        decos.push((peeled.0.to_hex(), 4u64, date, r.name.clone(), "tag: ${name}".clone()))
+    }
+    // refs/stash (printed with its full refname).
+    let stash_oid: Option<git.Oid> = try {
+        Option.Some(git.refs.resolve_ref(repo, "refs/stash")?)
+    } catch {
+        git.Error.RefNotFound => Option.None,
+        _ => return Option.None,
+    }
+    match stash_oid {
+        .Some(so) => {
+            let peeled_opt: Option<(git.Oid, git.object.Commit)> = try {
+                Option.Some(store.peel_to_commit(so)?)
+            } catch {
+                _ => return Option.None,
+            }
+            match peeled_opt {
+                .Some(pc) => decos.push((
+                    pc.0.to_hex(), 3u64, pc.1.committer.timestamp,
+                    "refs/stash".clone(), "refs/stash".clone(),
+                )),
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    // Remote-tracking branches (symbolic refs such as origin/HEAD decorate
+    // the target commit).
+    let remotes: Vec<git.refs.Ref> = try {
+        git.refs.list_refs(repo, "refs/remotes/")?
+    } catch {
+        _ => return Option.None,
+    }
+    for r in remotes {
+        if fiveed.git.pkgread.has_lossy(r.name.clone()) {
+            return Option.None
+        }
+        let name: str = r.name[13u64..].clone()
+        let oid: git.Oid = match r.target {
+            .Direct { oid } => oid,
+            .Symbolic { target } => try {
+                git.refs.resolve_ref(repo, target.clone())?
+            } catch {
+                _ => return Option.None,
+            },
+        }
+        let peeled_opt: Option<(git.Oid, git.object.Commit)> = try {
+            Option.Some(store.peel_to_commit(oid)?)
+        } catch {
+            _ => return Option.None,
+        }
+        match peeled_opt {
+            .Some(pc) => decos.push((pc.0.to_hex(), 2u64, pc.1.committer.timestamp, r.name.clone(), name.clone())),
+            .None => return Option.None,
+        }
+    }
+    // Local branches other than the one HEAD points at.
+    let heads: Vec<git.refs.Ref> = try {
+        git.refs.list_refs(repo, "refs/heads/")?
+    } catch {
+        _ => return Option.None,
+    }
+    for r in heads {
+        if fiveed.git.pkgread.has_lossy(r.name.clone()) {
+            return Option.None
+        }
+        let name: str = r.name[11u64..].clone()
+        let is_head: bool = match head_branch.clone() {
+            .Some(b) => b == name,
+            .None => false,
+        }
+        if is_head {
+            continue
+        }
+        let oid: git.Oid = match r.target {
+            .Direct { oid } => oid,
+            .Symbolic { .. } => return Option.None,
+        }
+        let peeled_opt: Option<(git.Oid, git.object.Commit)> = try {
+            Option.Some(store.peel_to_commit(oid)?)
+        } catch {
+            _ => return Option.None,
+        }
+        match peeled_opt {
+            .Some(pc) => decos.push((pc.0.to_hex(), 1u64, pc.1.committer.timestamp, r.name.clone(), name.clone())),
+            .None => return Option.None,
+        }
+    }
+    Option.Some(decos)
+}
+
+priv fn decoration_order(a: (u64, i64, str, str), b: (u64, i64, str, str)) -> std.Ordering {
+    if a.0 != b.0 {
+        if a.0 > b.0 { std.Ordering.Less } else { std.Ordering.Greater }
+    } else if a.1 != b.1 {
+        if a.1 > b.1 { std.Ordering.Less } else { std.Ordering.Greater }
+    } else {
+        std.text.cmp(b.2, a.2)
+    }
+}
+
+/// `pkg/git` path for `log`: exact when the walked history is linear (no
+/// merge commits), the repository has no shallow/graft/replace rewrite, and
+/// the config has nothing that changes the formatting. Returns `None` so the
+/// caller falls back to the bounded porcelain runner.
+pub fn pkg_log(
+    root: str,
+    count: u64,
+    graph: bool,
+    mut rows: Vec<fiveed.git.model.Row>,
+) -> Option<Info> needs { std.sys.Fs, std.sys.Env } {
+    if graph {
+        return Option.None
+    }
+    let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
+    let repo: git.Repo = match opened {
+        .Some(r) => r,
+        .None => return Option.None,
+    }
+    if repo.bare {
+        return Option.None
+    }
+    let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
+    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
+        .Some(c) => c,
+        .None => return Option.None,
+    }
+    if !cfg.ok_common() {
+        return Option.None
+    }
+    if !fiveed.git.pkgread.history_guards_ok(repo) {
+        return Option.None
+    }
+    let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
+    let store: git.object.Store = match store_opt {
+        .Some(s) => s,
+        .None => return Option.None,
+    }
+    let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
+    let abbrev: u64 = match abbrev_opt {
+        .Some(a) => a,
+        .None => return Option.None,
+    }
+    let head_opt: Option<git.Oid> = try {
+        git.refs.resolve_head(repo)?
+    } catch {
+        _ => return Option.None,
+    }
+    let head: git.Oid = match head_opt {
+        .Some(h) => h,
+        .None => return Option.None,
+    }
+    let branch_opt: Option<str> = try {
+        git.refs.head_branch(repo)?
+    } catch {
+        _ => return Option.None,
+    }
+    let decos_opt: Option<Vec<(str, u64, i64, str, str)>> = collect_decorations(
+        repo, mut store, head, branch_opt.clone(),
+    )
+    let decos: Vec<(str, u64, i64, str, str)> = match decos_opt {
+        .Some(d) => d,
+        .None => return Option.None,
+    }
+    let n: u64 = std.num.clamp(count, 1u64, 5000u64)
+    let walk: git.rev.Walk = git.rev.Walk.new(git.rev.WalkOptions {
+        max_count: n,
+        max_visited: 1_000_000u64,
+    })
+    git.rev.Walk.push(mut walk, head)
+    let entries: Vec<git.rev.Entry> = try {
+        git.rev.Walk.walk(walk, mut store)?
+    } catch {
+        _ => return Option.None,
+    }
+    if entries.len() >= 1_000_000u64 {
+        return Option.None
+    }
+    let info: Info = Info.new()
+    let out_rows: Vec<fiveed.git.model.Row> = Vec.new()
+    for e in entries {
+        if e.commit.parents.len() > 1u64 {
+            return Option.None
+        }
+        let raw_obj: git.object.Object = try {
+            store.read(e.oid)?
+        } catch {
+            _ => return Option.None,
+        }
+        if fiveed.git.pkgread.has_encoding_header(raw_obj.data.view_of()) {
+            return Option.None
+        }
+        let hex: str = e.oid.to_hex()
+        let short_opt: Option<str> = fiveed.git.pkgread.unique_short(store, e.oid, abbrev)
+        let short: str = match short_opt {
+            .Some(s) => s,
+            .None => return Option.None,
+        }
+        let subject_raw: str = fiveed.git.pkgread.subject_of(e.commit.message.clone())
+        let mine: Vec<(u64, i64, str, str)> = Vec.new()
+        let di: u64 = 0u64
+        while di < decos.len() {
+            let d: (str, u64, i64, str, str) = decos[di].clone()
+            if d.0 == hex {
+                mine.push((d.1, d.2, d.3.clone(), d.4.clone()))
+            }
+            di = di + 1u64
+        }
+        mine.sort_by(decoration_order)
+        let refs_s: str = ""
+        for m in mine {
+            if refs_s.len() > 0u64 {
+                std.text.push(mut refs_s, ", ")
+            }
+            std.text.push(mut refs_s, m.3.clone())
+        }
+        let decorated: str = if refs_s.len() == 0u64 { "" } else { "(${refs_s}) " }
+        out_rows.push(fiveed.git.model.Row {
+            label: label("${short} ${decorated}${subject_raw}"),
+            item: fiveed.git.model.Item.Commit { id: hex.clone() },
+            current: false,
+        })
+        info.commits.push(Commit {
+            hash: hex.clone(),
+            short,
+            parents: e.commit.parents.len(),
+            refs: truncate(fiveed.git.model.clean(refs_s), 4096u64),
+            subject: truncate(fiveed.git.model.clean(subject_raw), 4096u64),
+        })
+    }
+    let ri: u64 = 0u64
+    while ri < out_rows.len() {
+        rows.push(out_rows[ri].clone())
+        ri = ri + 1u64
+    }
+    Option.Some(info)
+}
+
+/// `pkg/git` path for `git log --oneline -50 <target>` (branch, remote or tag
+/// preview). `None` falls back to porcelain.
+pub fn pkg_oneline(root: str, target: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs, std.sys.Env } {
+    let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
+    let repo: git.Repo = match opened {
+        .Some(r) => r,
+        .None => return Option.None,
+    }
+    if repo.bare {
+        return Option.None
+    }
+    let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
+    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
+        .Some(c) => c,
+        .None => return Option.None,
+    }
+    if !cfg.ok_common() {
+        return Option.None
+    }
+    if !fiveed.git.pkgread.history_guards_ok(repo) {
+        return Option.None
+    }
+    let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
+    let store: git.object.Store = match store_opt {
+        .Some(s) => s,
+        .None => return Option.None,
+    }
+    let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
+    let abbrev: u64 = match abbrev_opt {
+        .Some(a) => a,
+        .None => return Option.None,
+    }
+    let resolved: Option<(git.Oid, git.object.Commit)> = try {
+        let oid: git.Oid = git.rev.rev_parse(repo, mut store, target.clone())?
+        Option.Some(store.peel_to_commit(oid)?)
+    } catch {
+        _ => Option.None,
+    }
+    let start: (git.Oid, git.object.Commit) = match resolved {
+        .Some(p) => p,
+        .None => return Option.None,
+    }
+    let walk: git.rev.Walk = git.rev.Walk.new(git.rev.WalkOptions {
+        max_count: 50u64,
+        max_visited: 1_000_000u64,
+    })
+    git.rev.Walk.push(mut walk, start.0)
+    let entries: Vec<git.rev.Entry> = try {
+        git.rev.Walk.walk(walk, mut store)?
+    } catch {
+        _ => return Option.None,
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for e in entries {
+        if e.commit.parents.len() > 1u64 {
+            return Option.None
+        }
+        let raw_obj: git.object.Object = try {
+            store.read(e.oid)?
+        } catch {
+            _ => return Option.None,
+        }
+        if fiveed.git.pkgread.has_encoding_header(raw_obj.data.view_of()) {
+            return Option.None
+        }
+        let short_opt: Option<str> = fiveed.git.pkgread.unique_short(store, e.oid, abbrev)
+        let short: str = match short_opt {
+            .Some(s) => s,
+            .None => return Option.None,
+        }
+        let subject: str = fiveed.git.pkgread.subject_of(e.commit.message.clone())
+        out.push_str("${short} ${subject}\n")
+    }
+    Option.Some(out)
+}
+
+/// `pkg/git` path for `commit_files_work` (`git diff-tree --name-status`).
+/// Rename pairing needs both an add and a delete; without a rename detector
+/// that case falls back to porcelain, as do gitlink and type changes.
+pub fn pkg_commit_files(root: str, commit: str) -> Option<Vec<fiveed.git.model.Row>> needs {
+    std.sys.Fs, std.sys.Env
+} {
+    let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
+    let repo: git.Repo = match opened {
+        .Some(r) => r,
+        .None => return Option.None,
+    }
+    if repo.bare {
+        return Option.None
+    }
+    let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
+    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
+        .Some(c) => c,
+        .None => return Option.None,
+    }
+    if !cfg.ok_common() {
+        return Option.None
+    }
+    if !fiveed.git.pkgread.history_guards_ok(repo) {
+        return Option.None
+    }
+    let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
+    let store: git.object.Store = match store_opt {
+        .Some(s) => s,
+        .None => return Option.None,
+    }
+    let resolved: Option<(git.Oid, git.object.Commit)> = try {
+        let oid: git.Oid = git.rev.rev_parse(repo, mut store, commit.clone())?
+        Option.Some(store.peel_to_commit(oid)?)
+    } catch {
+        _ => Option.None,
+    }
+    let target: (git.Oid, git.object.Commit) = match resolved {
+        .Some(p) => p,
+        .None => return Option.None,
+    }
+    let old_tree: Option<git.Oid> = if target.1.parents.len() == 0u64 {
+        Option.None
+    } else {
+        let parent_opt: Option<git.object.Commit> = try {
+            Option.Some(store.read_commit(target.1.parents[0])?)
+        } catch {
+            _ => return Option.None,
+        }
+        match parent_opt {
+            .Some(p) => Option.Some(p.tree),
+            .None => return Option.None,
+        }
+    }
+    let diffs: Vec<git.diff.FileDiff> = try {
+        git.diff.diff_trees(
+            mut store, old_tree, Option.Some(target.1.tree), git.diff.TreeDiffOptions.default(),
+        )?
+    } catch {
+        _ => return Option.None,
+    }
+    let has_add: bool = false
+    let has_del: bool = false
+    let i: u64 = 0u64
+    while i < diffs.len() {
+        let d: git.diff.FileDiff = diffs[i].clone()
+        if (d.old_mode & 0xF000u32) == 0xE000u32 || (d.new_mode & 0xF000u32) == 0xE000u32 {
+            return Option.None
+        }
+        if d.old_mode != 0u32 && d.new_mode != 0u32 && (d.old_mode & 0xF000u32) != (d.new_mode & 0xF000u32) {
+            return Option.None
+        }
+        if d.kind is .TypeChanged {
+            return Option.None
+        }
+        if !fiveed.git.pkgread.plain_path(d.path.clone()) {
+            return Option.None
+        }
+        if d.kind is .Added {
+            has_add = true
+        }
+        if d.kind is .Deleted {
+            has_del = true
+        }
+        i = i + 1u64
+    }
+    if has_add && has_del {
+        return Option.None
+    }
+    let rows: Vec<fiveed.git.model.Row> = Vec.new()
+    let k: u64 = 0u64
+    while k < diffs.len() {
+        let d: git.diff.FileDiff = diffs[k].clone()
+        let letter: u8 = match d.kind {
+            .Added => 65u8,
+            .Deleted => 68u8,
+            .Modified => 77u8,
+            .TypeChanged => return Option.None,
+        }
+        let text_label: str = "${byte_text(letter)}  ${d.path}"
+        rows.push(fiveed.git.model.Row {
+            label: label(text_label),
+            item: fiveed.git.model.Item.File {
+                change: fiveed.git.model.Change {
+                    status: fiveed.git.model.Status.from_porcelain(letter, 32u8),
+                    path: d.path.clone(),
+                    original: Option.None,
+                },
+            },
+            current: false,
+        })
+        k = k + 1u64
+    }
+    Option.Some(rows)
+}
+
+/// `pkg/diff` path for `commit_file_diff_work` (`git show --format= -m
+/// --first-parent <commit> -- <path>`). `None` falls back to porcelain.
+pub fn pkg_commit_file_diff(
+    root: str,
+    commit: str,
+    path: str,
+) -> Option<std.bytes.Bytes> needs { std.sys.Fs, std.sys.Env } {
+    if !fiveed.git.pkgread.plain_path(path.clone()) {
+        return Option.None
+    }
+    let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
+    let repo: git.Repo = match opened {
+        .Some(r) => r,
+        .None => return Option.None,
+    }
+    if repo.bare {
+        return Option.None
+    }
+    let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
+    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
+        .Some(c) => c,
+        .None => return Option.None,
+    }
+    if !cfg.ok_diff() {
+        return Option.None
+    }
+    if fiveed.git.pkgread.attributes_present(repo, path.clone()) {
+        return Option.None
+    }
+    if !fiveed.git.pkgread.history_guards_ok(repo) {
+        return Option.None
+    }
+    let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
+    let store: git.object.Store = match store_opt {
+        .Some(s) => s,
+        .None => return Option.None,
+    }
+    let abbrev_opt: Option<u64> = fiveed.git.pkgread.abbrev_len(store)
+    match abbrev_opt {
+        .Some(a) => if a != 7u64 { return Option.None },
+        .None => return Option.None,
+    }
+    let resolved: Option<(git.Oid, git.object.Commit)> = try {
+        let oid: git.Oid = git.rev.rev_parse(repo, mut store, commit.clone())?
+        Option.Some(store.peel_to_commit(oid)?)
+    } catch {
+        _ => Option.None,
+    }
+    let target: (git.Oid, git.object.Commit) = match resolved {
+        .Some(p) => p,
+        .None => return Option.None,
+    }
+    let old_tree: Option<git.Oid> = if target.1.parents.len() == 0u64 {
+        Option.None
+    } else {
+        let parent_opt: Option<git.object.Commit> = try {
+            Option.Some(store.read_commit(target.1.parents[0])?)
+        } catch {
+            _ => return Option.None,
+        }
+        match parent_opt {
+            .Some(p) => Option.Some(p.tree),
+            .None => return Option.None,
+        }
+    }
+    let diffs: Vec<git.diff.FileDiff> = try {
+        git.diff.diff_trees(
+            mut store,
+            old_tree,
+            Option.Some(target.1.tree),
+            git.diff.TreeDiffOptions { prefix: path.clone() },
+        )?
+    } catch {
+        _ => return Option.None,
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    while i < diffs.len() {
+        let d: git.diff.FileDiff = diffs[i].clone()
+        i = i + 1u64
+        if (d.old_mode & 0xF000u32) == 0xE000u32 || (d.new_mode & 0xF000u32) == 0xE000u32 {
+            return Option.None
+        }
+        if d.old_mode != 0u32 && d.new_mode != 0u32 && (d.old_mode & 0xF000u32) != (d.new_mode & 0xF000u32) {
+            return Option.None
+        }
+        if d.kind is .TypeChanged {
+            return Option.None
+        }
+        if !fiveed.git.pkgread.plain_path(d.path.clone()) {
+            return Option.None
+        }
+        let old_oid: Option<git.Oid> = d.old_oid.clone()
+        let new_oid: Option<git.Oid> = d.new_oid.clone()
+        match old_oid.clone() {
+            .Some(id) => if !fiveed.git.pkgread.short_ok(store, id, 7u64) { return Option.None },
+            .None => (),
+        }
+        match new_oid.clone() {
+            .Some(id) => if !fiveed.git.pkgread.short_ok(store, id, 7u64) { return Option.None },
+            .None => (),
+        }
+        let old_buf: Vec<u8> = match old_oid.clone() {
+            .Some(id) => try {
+                store.read_blob(id)?
+            } catch {
+                _ => return Option.None,
+            },
+            .None => Vec.new(),
+        }
+        let new_buf: Vec<u8> = match new_oid.clone() {
+            .Some(id) => try {
+                store.read_blob(id)?
+            } catch {
+                _ => return Option.None,
+            },
+            .None => Vec.new(),
+        }
+        let mode_only: bool = d.old_mode != 0u32 && d.new_mode != 0u32
+            && d.old_mode != d.new_mode && old_oid is .Some(_) && old_oid == new_oid
+        if mode_only {
+            out.push_str("diff --git a/${d.path} b/${d.path}\n")
+            out.push_str("old mode ${git.diff.format_octal_mode(d.old_mode)}\n")
+            out.push_str("new mode ${git.diff.format_octal_mode(d.new_mode)}\n")
+        } else {
+            let patch: std.bytes.Bytes = git.diff.format_file_patch(
+                d.path.clone(),
+                d.old_mode,
+                d.new_mode,
+                old_oid.clone(),
+                new_oid.clone(),
+                old_buf.view_of(),
+                new_buf.view_of(),
+                3u64,
+            )
+            out.push_bytes(patch.view_of())
+        }
+    }
+    Option.Some(out)
+}
+
+/// `pkg/git` path for `commit_message_work` (`git log -n 1 --format=%B`).
+pub fn pkg_commit_message(root: str, commit: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
+    let repo: git.Repo = match opened {
+        .Some(r) => r,
+        .None => return Option.None,
+    }
+    if repo.bare {
+        return Option.None
+    }
+    let cfg_opt: Option<fiveed.git.pkgread.Config> = fiveed.git.pkgread.read_effective_config(repo)
+    let cfg: fiveed.git.pkgread.Config = match cfg_opt {
+        .Some(c) => c,
+        .None => return Option.None,
+    }
+    if !cfg.ok_common() {
+        return Option.None
+    }
+    if !fiveed.git.pkgread.history_guards_ok(repo) {
+        return Option.None
+    }
+    let store_opt: Option<git.object.Store> = fiveed.git.pkgread.open_store(repo)
+    let store: git.object.Store = match store_opt {
+        .Some(s) => s,
+        .None => return Option.None,
+    }
+    let resolved: Option<(git.Oid, git.object.Commit)> = try {
+        let oid: git.Oid = git.rev.rev_parse(repo, mut store, commit.clone())?
+        Option.Some(store.peel_to_commit(oid)?)
+    } catch {
+        _ => Option.None,
+    }
+    let target: (git.Oid, git.object.Commit) = match resolved {
+        .Some(p) => p,
+        .None => return Option.None,
+    }
+    let raw_obj: git.object.Object = try {
+        store.read(target.0)?
+    } catch {
+        _ => return Option.None,
+    }
+    if fiveed.git.pkgread.has_encoding_header(raw_obj.data.view_of()) {
+        return Option.None
+    }
+    Option.Some(std.text.trim_end(target.1.message.clone()))
+}
+
 /// Read the commit list (`git log`, with graph lanes if `graph`) into `rows`.
-pub fn log(
+/// Tries `pkg/git` first and falls back to the bounded porcelain runner.
+pub fn log_traced(
     mut runner: fiveed.git.process.Runner,
     root: str,
     count: u64,
     graph: bool,
     mut rows: Vec<fiveed.git.model.Row>,
-) -> Info needs {
+) -> (Info, bool) needs {
     std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
+    let pkg: Option<Info> = pkg_log(root, count, graph, mut rows)
+    match pkg {
+        .Some(info) => return (info, true),
+        .None => (),
+    }
     let args: Vec<str> = Vec.new()
     args.push("log")
     args.push("--no-show-signature")
@@ -359,7 +1048,22 @@ pub fn log(
     args.push("HEAD")
     args.push("--")
     let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
-    parse_log(bytes.view_of(), mut rows)
+    (parse_log(bytes.view_of(), mut rows), false)
+}
+
+/// Read the commit list (`git log`, with graph lanes if `graph`) into `rows`.
+pub fn log(
+    mut runner: fiveed.git.process.Runner,
+    root: str,
+    count: u64,
+    graph: bool,
+    mut rows: Vec<fiveed.git.model.Row>,
+) -> Info needs {
+    std.sys.Env,
+    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
+} fails { fiveed.git.process.GitError } {
+    let traced: (Info, bool) = log_traced(mut runner, root, count, graph, mut rows)?
+    traced.0
 }
 
 /// The subject of the latest HEAD reflog entry, trimmed.
@@ -705,9 +1409,13 @@ pub fn commit_files_work(
     commit: str,
 ) -> Vec<fiveed.git.model.Row> needs {
     std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
+    match pkg_commit_files(root, name.clone()) {
+        .Some(rows) => return rows,
+        .None => (),
+    }
     let args: Vec<str> = [
         "diff-tree", "-r", "-z", "--name-status", "--no-commit-id", "--root", "-m", "-M",
         "--first-parent", name,
@@ -724,9 +1432,13 @@ pub fn commit_file_diff_work(
     path: str,
 ) -> fiveed.git.model.Preview needs {
     std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
+    match pkg_commit_file_diff(root, name.clone(), path.clone()) {
+        .Some(bytes) => return fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() },
+        .None => (),
+    }
     let args: Vec<str> = [
         "show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-color",
         "--format=", "-m", "--first-parent", name, "--", path.clone(),
@@ -742,9 +1454,13 @@ pub fn commit_message_work(
     commit: str,
 ) -> str needs {
     std.sys.Env,
-    std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
+    match pkg_commit_message(root, name.clone()) {
+        .Some(message) => return message,
+        .None => (),
+    }
     let args: Vec<str> = [
         "log", "--no-show-signature", "-n", "1", "--format=%B", name, "--",
     ].to_vec()
@@ -757,7 +1473,7 @@ pub fn Snapshot.commit_files(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
 ) -> fiveed.git.repo.Task<Vec<fiveed.git.model.Row>> needs {
-    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let result: Result<Vec<fiveed.git.model.Row>, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
@@ -775,7 +1491,7 @@ pub fn Snapshot.commit_file_diff(
     commit: str,
     path: str,
 ) -> fiveed.git.repo.Task<fiveed.git.model.Preview> needs {
-    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let result: Result<fiveed.git.model.Preview, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())
@@ -792,7 +1508,7 @@ pub fn Snapshot.commit_message(
     snapshot: fiveed.git.model.Snapshot,
     commit: str,
 ) -> fiveed.git.repo.Task<str> needs {
-    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
+    std.sys.Env, std.tasks.Tasks, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } {
     let result: Result<str, fiveed.git.process.GitError> = try {
         let runner = fiveed.git.process.Runner.new(std.tasks.CancelSource.new())

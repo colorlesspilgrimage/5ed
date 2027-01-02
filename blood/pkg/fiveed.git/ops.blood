@@ -130,6 +130,123 @@ priv fn marker_exists(root: str, path: str) -> bool needs { std.sys.Fs } {
     present
 }
 
+/// The superproject working tree for an absorbed submodule, derived from the
+/// Git directory the way `rev-parse --show-superproject-working-tree` does:
+/// a gitdir under `<super>/.git/modules/...` maps to the owning worktree
+/// (`core.worktree` of the parent module when nested). `Some(None)` = not a
+/// submodule; `None` = cannot tell (caller falls back to porcelain).
+priv fn pkg_superproject(repo: git.Repo) -> Option<Option<str>> needs { std.sys.Fs } {
+    if repo.git_dir != repo.common_dir {
+        return Option.None
+    }
+    let gd: str = trim_trailing_slash(repo.git_dir.clone())
+    let needle: str = "/modules/"
+    let at: Option<u64> = Option.None
+    let pos: u64 = 0u64
+    while pos < gd.len() {
+        match std.text.find_sub_in(gd, pos, gd.len(), needle) {
+            .Some(hit) => {
+                at = Option.Some(hit)
+                pos = hit + 1u64
+            },
+            .None => pos = gd.len(),
+        }
+    }
+    let hit: u64 = match at {
+        .Some(i) => i,
+        .None => return Option.Some(Option.None),
+    }
+    let parent_gd: str = gd[0u64..hit].clone()
+    let base: str = match last_slash(parent_gd.clone()) {
+        .Some(i) => parent_gd[i + 1u64..parent_gd.len()].clone(),
+        .None => parent_gd.clone(),
+    }
+    let super_raw: str = if base == ".git" {
+        match last_slash(parent_gd.clone()) {
+            .Some(i) => parent_gd[0u64..i].clone(),
+            .None => return Option.None,
+        }
+    } else {
+        let cfg_opt: Option<fiveed.git.pkgread.Config> =
+            fiveed.git.pkgread.read_config_at(std.path.join(parent_gd.clone(), "config"))
+        let cfg: fiveed.git.pkgread.Config = match cfg_opt {
+            .Some(c) => c,
+            .None => return Option.None,
+        }
+        let wt_opt: Option<str> =
+            fiveed.git.pkgread.config_get(cfg, "core", "", "worktree")
+        let wt: str = match wt_opt {
+            .Some(w) => w,
+            .None => return Option.None,
+        }
+        if wt.len() == 0u64 {
+            return Option.None
+        }
+        if std.text.starts_with(wt, "/") {
+            wt
+        } else {
+            "${parent_gd}/${wt}"
+        }
+    }
+    let resolved_opt: Option<str> = try {
+        Option.Some(std.path.resolve(super_raw)?)
+    } catch {
+        _ => Option.None,
+    }
+    match resolved_opt {
+        .Some(p) => Option.Some(Option.Some(p)),
+        .None => Option.None,
+    }
+}
+
+priv fn last_slash(path: str) -> Option<u64> {
+    let i: u64 = path.len()
+    while i > 0u64 {
+        if path.byte(i - 1u64) == 47u8 {
+            return Option.Some(i - 1u64)
+        }
+        i = i - 1u64
+    }
+    Option.None
+}
+
+priv fn trim_trailing_slash(path: str) -> str {
+    let end: u64 = path.len()
+    while end > 1u64 && path.byte(end - 1u64) == 47u8 {
+        end = end - 1u64
+    }
+    path[0u64..end].clone()
+}
+
+/// `pkg/git` path for `detect_with_super`: operation markers in the Git
+/// directory plus the superproject working tree. `None` falls back to the
+/// porcelain `rev-parse` call (bare repo, linked worktree, unusual layout).
+pub fn pkg_detect(root: str) -> Option<(Option<Op>, Option<str>)> needs { std.sys.Fs } {
+    let opened: Option<git.Repo> = fiveed.git.pkgread.open_repo(root)
+    let repo: git.Repo = match opened {
+        .Some(r) => r,
+        .None => return Option.None,
+    }
+    if repo.bare {
+        return Option.None
+    }
+    let found: Option<Op> = Option.None
+    let i: u64 = 0u64
+    while i < 5u64 {
+        if found is .None
+            && fiveed.git.pkgread.exists_regular(std.path.join(repo.git_dir.clone(), MARKS[i].0.clone()))
+        {
+            found = Option.Some(MARKS[i].1)
+        }
+        i = i + 1u64
+    }
+    let super_opt: Option<Option<str>> = pkg_superproject(repo)
+    match super_opt {
+        .Some(s) => Option.Some((found, s)),
+        .None => Option.None,
+    }
+}
+
 /// Find the operation in progress and the superproject working tree in one
 /// `rev-parse` call. `--git-path` resolves the markers in the right Git
 /// directory, also in a linked worktree.
@@ -140,6 +257,10 @@ pub fn detect_with_super(
     std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
+    match pkg_detect(root.clone()) {
+        .Some(found) => return found,
+        .None => (),
+    }
     let args: Vec<str> = Vec.new()
     args.push("rev-parse")
     let k: u64 = 0u64
