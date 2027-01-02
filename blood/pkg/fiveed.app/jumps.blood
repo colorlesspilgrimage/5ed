@@ -306,15 +306,11 @@ pub fn pop_jump(mut s: fiveed.app.state.State) -> bool {
 // Following a hit
 // ---------------------------------------------------------------------------
 
-priv fn single(value: str) -> Vec<str> {
+/// A candidate list of one path.
+pub fn single(value: str) -> Vec<str> {
     let out = Vec.new<str>()
     out.push(value.clone())
     out
-}
-
-/// A candidate list of one path.
-pub fn one(value: str) -> Vec<str> {
-    single(value)
 }
 
 /// Byte offset of 1-based `line` and `column` in `b` (`editing.rs::position`

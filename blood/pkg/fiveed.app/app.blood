@@ -912,7 +912,7 @@ pub fn submit_prompt(
                 fiveed.app.jumps.OPEN_ACTIVE
             }
             fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                paths: fiveed.app.jumps.one(path),
+                paths: fiveed.app.jumps.single(path),
                 pane,
                 line: 0u64,
                 column: 0u64,

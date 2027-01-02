@@ -1159,7 +1159,7 @@ pub fn apply_reply(
                                 .None => "".clone(),
                             }
                             fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                                paths: fiveed.app.jumps.one(path),
+                                paths: fiveed.app.jumps.single(path),
                                 pane: fiveed.app.jumps.OPEN_NEW,
                                 line: 0u64,
                                 column: 0u64,
@@ -1210,7 +1210,7 @@ pub fn apply_reply(
                     .None => "".clone(),
                 }
                 fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                    paths: fiveed.app.jumps.one(path),
+                    paths: fiveed.app.jumps.single(path),
                     pane: fiveed.app.jumps.OPEN_NEW,
                     line: 0u64,
                     column: 0u64,
