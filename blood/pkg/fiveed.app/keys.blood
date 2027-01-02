@@ -613,6 +613,20 @@ priv fn is_code_buffer(s: fiveed.app.state.State) -> bool {
     }
 }
 
+/// Unpack a plain key press for panel-local handling: `(code, mods, kind)`
+/// after dropping non-key events, key releases and Alt chords.
+pub fn unpack_key(ev: terminal.Event) -> Option<(u32, u8, u8)> {
+    match ev {
+        terminal.Event.Key { code, mods, kind, key: _key, us_key: _us } => {
+            if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_ALT) != 0u8 {
+                return Option.None
+            }
+            Option.Some((code, mods, kind))
+        }
+        _ => Option.None,
+    }
+}
+
 /// Resolve `key` with `mods` in the active binding map.
 pub fn route(s: fiveed.app.state.State, key: str, mods: u8) -> Option<fiveed.config.commands.Command> {
     fiveed.config.bindings.Bindings.resolve(s.bindings, map_for(s), key, mods)

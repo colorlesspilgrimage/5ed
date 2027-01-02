@@ -2138,24 +2138,13 @@ pub fn failed(
 
 /// Panel-local key handling: plain keys only (no Control or Alt chords).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
-    let code: u32 = 0u32
-    let mods: u8 = 0u8
-    let kind: u8 = 0u8
-    match ev {
-        terminal.Event.Key { code: c, mods: m, kind: k, key: _key, us_key: _us } => {
-            code = c
-            mods = m
-            kind = k
-        }
-        _ => return tui.Action.None,
+    let (code, mods, _kind) = match fiveed.app.keys.unpack_key(ev) {
+        .Some(k) => k,
+        .None => return tui.Action.None,
     }
-    if kind == terminal.KEY_RELEASE {
-        return tui.Action.None
-    }
-    let alt = (mods & terminal.MOD_ALT) != 0u8
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     let shift = (mods & terminal.MOD_SHIFT) != 0u8
-    if alt || ctrl {
+    if ctrl {
         // Chords belong to 5ed; the panel has no Control/Alt keys of its own.
         return tui.Action.None
     }
