@@ -33,12 +33,12 @@ overlays, the run-loop session (live `Terminal` handles and job channels) and
 `main`.
 
 In M6: everything in the parity checklist marked **M6.x** below.
-Deferred (not M6, tracked in §11): keyboard macros (`*keyboard*`), follow-mode
-change animation and the agent touched-file watcher, `execute_any_cli` repeat,
-git history rewrites beyond the panel's read views (rebase/reword/drop/squash),
-theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`,
-font face), snippets, and the mouse-drag text selection in agent panes (M6.4
-does click-to-forward and wheel scroll only).
+Catch-up wave (after M6, tracked in §11): keyboard macros (`*keyboard*`),
+snippets, `project_reprint`, theme/font keys, `execute_any_cli` repeat,
+follow-mode animation + agent status dots, the touched-file watcher, and
+agent-pane mouse selection/drag. Still deferred: git history rewrites beyond
+the panel's read views (rebase/reword/drop/squash/fixup/move/cherry-pick/
+revert/reset).
 
 ## 2. Probes (M6.0) — results
 
@@ -516,22 +516,23 @@ signatures.
 | using | search and replace (incremental, replace step) | `editor.blood`, `prompt.blood`, `listers.blood` | M6.2/M6.3/M6.4 |
 | using | build panel and jumps | `build_panel.blood`, `jobs.blood` | M6.3 build frame; M6.5 job |
 | using | undo / redo | `fiveed.core` (done), `keys.blood` | core tests + M6.1 |
-| using | keyboard macros (`*keyboard*`) | — | **deferred** |
-| using | running other programs (`execute_any_cli`) | `build_panel.blood`, `jobs.blood` | M6.5 (output buffer + jumps); repeat deferred |
+| using | keyboard macros (`*keyboard*`) | `keys.blood`, `state.blood` | catch-up: `keys_test` record/replay round-trip (`Control+U` record, `Control+Shift+U` stop, `Alt+U` replay) |
+| using | running other programs (`execute_any_cli`) | `build_panel.blood`, `jobs.blood`, `prompt.blood` | M6.5 (output buffer + jumps); catch-up: two-field prompt, `execute_previous_cli` repeat, `prompt_test`/`build_panel_test` |
+| using | snippets (`Control+J`) | `listers.blood`, `state.blood`, `keys.blood` | catch-up: snippet lister, config `snippets` override, brace-aware expansion (`listers_test`, `keys_test`) |
 | buffers-and-jumps | special buffers `*scratch*` `*messages*` `*compilation*` `*search*` `*decls*` `*dump*` | `state.blood` (`note`), `build_panel.blood`, `listers.blood` | M6.0 golden shows `*scratch*`; M6.3/M6.5 |
 | buffers-and-jumps | jump forms, sub-jumps, jump list, sticky jumps | `fiveed.project.diagnostics`, `fiveed.core` anchors, `build_panel.blood` | M6.3 jump tests |
 | buffers-and-jumps | jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`) | `keys.blood` | M6.1 dispatch + M6.3 behaviour |
 | code-index | symbol index, jump to definition | `fiveed.syntax.Index`, `jobs.blood` (Syntax), `listers.blood` | M6.5; index tests already in `fiveed.syntax` |
 | git | open/close, five boxes, preview, keys, filter, stage/unstage, commit/amend, discard, ignore, stash, branches/remotes/tags/worktrees, hunk/line staging, graph | `git_panel.blood` + `fiveed.git` | M6.3 fixture-repo frames and key tests |
 | git | history rewrites (rebase, reword, drop, squash, fixup, move, cherry-pick, revert, reset) | `git_panel.blood` | **deferred** (read views in M6; write ops only stage/unstage/discard/commit/amend/stash/ignore/checkout/new branch/rename) |
-| projects | project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint` | `fiveed.project` (done), `build_panel.blood`, `keys.blood` | M6.3/M6.5; `project_reprint` **deferred** |
+| projects | project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint` | `fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood` | M6.3/M6.5; catch-up: `project_reprint` job rewrites the project file via `Project.reprint`, refusals to `*messages*` (`parity_test`) |
 | agents | agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap | `agent_panel.blood`, `session.blood`, `keys.blood` | M6.4 |
-| agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `jobs.blood` | reload check in M6.5; follow animation and touched-file watcher **deferred** |
+| agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `agent_panel.blood`, `editor.blood`, `draw.blood`, `jobs.blood` | reload check in M6.5; catch-up: `follow_test` (watcher filters/caps/open-once, replay timing/caps/line-by-line/strike/fade, agent dots/working/idle, pty selection click/double/triple/drag/copy, follow and selection goldens) |
 | bindings | `bindings.5ed` format, key names, always-bound keys, later duplicate wins, errors to `*messages*` | `fiveed.config.bindings` (done), `keys.blood`, `state.blood` | M6.1 `keys_test` |
 | keys | every default binding in `keys_global`/`keys_file`/`keys_code` resolves | `keys.blood` + `ship_files/bindings.5ed` | M6.1 test walks `Bindings`; `check-docs` keeps `docs/keys.md` fresh |
 | commands | every command reachable from the command lister | `keys.blood`, `listers.blood` | M6.1 exhaustive `apply` arm test; M6.3 lister frame |
 | config | `mode`, `mapping`, `bind_by_physical_key`, `lalt_lctrl_is_altgr`, `show_line_number_margins`, `enable_output_wrapping`, `use_error_highlight`, `use_jump_highlight`, `use_scope_highlight`, `highlight_line_at_cursor`, `git_panel_commit_count/graph/width_percent`, `agents`, `treat_as_code`, `reload_changed_files` | `state.blood`, `editor.blood`, `git_panel.blood` | M6.2/M6.3 goldens with non-default config |
-| config | theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`) | — | **deferred** (theme is `ui.tokens.Theme.Dark` in M6) |
+| config | theme/font keys (`cursor_roundness`, `mark_thickness`, `lister_roundness`, font face, `use_file_bars`, `hide_file_bar_in_ui`, `enable_virtual_whitespace`, `enable_undo_fade_out`, `use_paren_helper`, `use_comment_keywords`) | `state.blood` (`ThemeConfig`), `keys.blood` | catch-up: parsed/stored/clamped, toggle commands flip them (`keys_test`); font/AA/rounding/palette are documented terminal no-ops (TUI uses `ui.tokens.Theme.Dark`); virtual-whitespace rendering hook is exposed on `State.theme` |
 | notepad-mode | `mode = "notepad-like"`, selection ranges, keys | `state.blood` (`EditMode`), `editor.blood`, `keys.blood` | M6.2 golden + M6.1 |
 | getting-started | build, checks, where files live | `main.blood`, `app.blood` | `blood build fiveed.app.main`; `blood check`; `blood test` |
 
