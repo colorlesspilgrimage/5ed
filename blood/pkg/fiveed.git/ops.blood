@@ -189,9 +189,8 @@ pub fn detect_with_super(
     std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    match pkg_detect(root.clone()) {
-        .Some(found) => return found,
-        .None => (),
+    if pkg_detect(root.clone()) is .Some(found) {
+        return found
     }
     let args: Vec<str> = Vec.new()
     args.push("rev-parse")
@@ -250,21 +249,18 @@ pub fn read(
     let superproject: Option<str> = detected.1
     state.in_progress = in_progress
     state.refs.superproject = superproject
-    match in_progress {
-        .Some(op) => {
-            let skip: str = if op.skips() { ", skip" } else { "" }
-            let summary: str = "IN PROGRESS: ${op.name()}   m  continue, abort${skip}"
-            fiveed.git.model.Lists.push(
-                mut state.lists,
-                fiveed.git.model.ListKind.Status,
-                fiveed.git.model.Row {
-                    label: summary,
-                    item: fiveed.git.model.Item.Operation { op },
-                    current: false,
-                },
-            )
-        },
-        .None => (),
+    if in_progress is .Some(op) {
+        let skip: str = if op.skips() { ", skip" } else { "" }
+        let summary: str = "IN PROGRESS: ${op.name()}   m  continue, abort${skip}"
+        fiveed.git.model.Lists.push(
+            mut state.lists,
+            fiveed.git.model.ListKind.Status,
+            fiveed.git.model.Row {
+                label: summary,
+                item: fiveed.git.model.Item.Operation { op },
+                current: false,
+            },
+        )
     }
 }
 

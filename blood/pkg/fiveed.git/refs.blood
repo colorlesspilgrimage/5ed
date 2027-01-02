@@ -957,12 +957,9 @@ priv fn finish(
     // Worktrees, submodules and the superproject are optional extras: a
     // failure here leaves their list empty instead of failing the refresh.
     let worktree_args: [str; 4] = ["worktree", "list", "--porcelain", "-z"]
-    match fiveed.git.process.read_optional(mut runner, root, worktree_args) {
-        .Some(list) => {
-            let rows: Vec<fiveed.git.model.Row> = worktree_rows(list.into_str_lossy(), repo_root.clone())
-            fiveed.git.model.Lists.set(mut state.lists, fiveed.git.model.ListKind.Worktrees, rows)
-        },
-        .None => (),
+    if fiveed.git.process.read_optional(mut runner, root, worktree_args) is .Some(list) {
+        let rows: Vec<fiveed.git.model.Row> = worktree_rows(list.into_str_lossy(), repo_root.clone())
+        fiveed.git.model.Lists.set(mut state.lists, fiveed.git.model.ListKind.Worktrees, rows)
     }
 
     let gitmodules: str = "${repo_root}/.gitmodules"
@@ -973,30 +970,24 @@ priv fn finish(
     }
     if has_gitmodules {
         let sub_args: [str; 2] = ["submodule", "status"]
-        match fiveed.git.process.read_optional(mut runner, root, sub_args) {
-            .Some(status) => {
-                let status_lines: Vec<str> = status.into_str_lossy().split("\n")
-                for line in status_lines {
-                    if line.len() > 2u64 {
-                        let parsed: (Option<fiveed.git.model.Row>, bool) = submodule_row(line.clone())
-                        match parsed.0 {
-                            .Some(row) => {
-                                if parsed.1 {
-                                    match row.item {
-                                        .Submodule { path } => info.uninitialized.push(path.clone()),
-                                        _ => (),
-                                    }
-                                }
-                                fiveed.git.model.Lists.push(
-                                    mut state.lists, fiveed.git.model.ListKind.Submodules, row,
-                                )
-                            },
-                            .None => (),
+        if fiveed.git.process.read_optional(mut runner, root, sub_args) is .Some(status) {
+            let status_lines: Vec<str> = status.into_str_lossy().split("\n")
+            for line in status_lines {
+                if line.len() > 2u64 {
+                    let parsed: (Option<fiveed.git.model.Row>, bool) = submodule_row(line.clone())
+                    if parsed.0 is .Some(row) {
+                        if parsed.1 {
+                            match row.item {
+                                .Submodule { path } => info.uninitialized.push(path.clone()),
+                                _ => (),
+                            }
                         }
+                        fiveed.git.model.Lists.push(
+                            mut state.lists, fiveed.git.model.ListKind.Submodules, row,
+                        )
                     }
                 }
-            },
-            .None => (),
+            }
         }
     }
     state.refs = info
@@ -1083,12 +1074,9 @@ pub fn submodule_row(line: str) -> (Option<fiveed.git.model.Row>, bool) {
             let described: str = ""
             if path.ends_with(")") {
                 let last: Option<u64> = try std.text.rfind(path, " (")
-                match last {
-                    .Some(open) => {
-                        described = path[open + 2u64..path.len() - 1u64].clone()
-                        path = path[0u64..open].clone()
-                    },
-                    .None => (),
+                if last is .Some(open) {
+                    described = path[open + 2u64..path.len() - 1u64].clone()
+                    path = path[0u64..open].clone()
                 }
             }
             let mark: str = match state_byte {
@@ -1390,9 +1378,8 @@ priv fn log_oneline(
     std.sys.Env,
     std.sys.Process, std.sys.Clock, std.sys.Fs, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    match fiveed.git.history.pkg_oneline(root.clone(), target.clone()) {
-        .Some(bytes) => return bytes,
-        .None => (),
+    if fiveed.git.history.pkg_oneline(root.clone(), target.clone()) is .Some(bytes) {
+        return bytes
     }
     let args: Vec<str> = Vec.new()
     args.push("log")
