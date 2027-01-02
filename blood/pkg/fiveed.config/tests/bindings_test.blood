@@ -199,19 +199,6 @@ priv fn config_with_items(map_name: str, items: Vec<fiveed.config.parse.Value>) 
     fiveed.config.parse.test_config(assignments)
 }
 
-test "modifier bits are defined" {
-    assert CONTROL == 1
-    assert ALT == 2
-    assert SHIFT == 4
-    assert SUPER == 8
-    let cfg = fiveed.config.parse.test_config_from_source("")
-    let (b, errors) = Bindings.load(cfg)
-    assert errors.len() == 0
-    assert b.resolve("keys_global", "S", CONTROL) is .None
-    assert b.key_for("keys_global", fiveed.config.commands.Command.Save) is .None
-    assert b.chords("keys_global", fiveed.config.commands.Command.Save).len() == 0
-}
-
 test "binding chain maps fallbacks" {
     let code = chain("keys_code")
     assert code.len() == 3

@@ -75,25 +75,23 @@ pub fn tokens_for(s: fiveed.app.state.State, ix: u64) -> Vec<fiveed.syntax.lex.T
     }
     let pane = s.panels[ix].clone()
     let revision = pane.doc.buffer.revision()
-    match fresh_slot(s, pane.id, revision) {
-        .Some(slot) => {
-            let toks = s.indexes[slot].index.tokens
-            let n = toks.len()
-            for i in 0..n {
-                out.push(toks[i])
-            }
-            return out
+    if fresh_slot(s, pane.id, revision) is .Some(slot) {
+        let toks = s.indexes[slot].index.tokens
+        let n = toks.len()
+        for i in 0..n {
+            out.push(toks[i])
         }
-        .None => (),
+        return out
     }
     let len = pane.doc.buffer.len()
     let cap = if len < MAX_SYNC_TOKENS_BYTES { len } else { MAX_SYNC_TOKENS_BYTES }
     let prefix = fiveed.app.editor.slice_bytes(pane.doc.buffer, 0u64, cap)
     let lexer = fiveed.syntax.lex.Lexer.with_limit(prefix.view_of(), MAX_SYNC_TOKENS + 1u64)
     while out.len() <= MAX_SYNC_TOKENS {
-        match fiveed.syntax.lex.Lexer.next(mut lexer) {
-            .Some(t) => out.push(t),
-            .None => break,
+        if fiveed.syntax.lex.Lexer.next(mut lexer) is .Some(t) {
+            out.push(t)
+        } else {
+            break
         }
     }
     out
@@ -108,10 +106,10 @@ pub fn tokens_too_many(s: fiveed.app.state.State, ix: u64, tokens: u64) -> bool 
     }
     let pane = s.panels[ix].clone()
     let revision = pane.doc.buffer.revision()
-    match fresh_slot(s, pane.id, revision) {
-        .Some(_) => false,
-        .None => pane.doc.buffer.len() > MAX_SYNC_TOKENS_BYTES || tokens > MAX_SYNC_TOKENS,
+    if fresh_slot(s, pane.id, revision) is .Some(_) {
+        return false
     }
+    pane.doc.buffer.len() > MAX_SYNC_TOKENS_BYTES || tokens > MAX_SYNC_TOKENS
 }
 
 // ---------------------------------------------------------------------------
@@ -142,18 +140,16 @@ pub fn build_list(s: fiveed.app.state.State) -> JumpList {
     let hits = Vec.new<JumpHit>()
     let n = s.build.output.len()
     for row in 0..n {
-        match s.build.output.get_view(row) {
-            .Some(line) => match fiveed.project.diagnostics.Diagnostic.parse(line.clone()) {
-                .Some(d) => hits.push(JumpHit {
+        if s.build.output.get_view(row) is .Some(line) {
+            if fiveed.project.diagnostics.Diagnostic.parse(line.clone()) is .Some(d) {
+                hits.push(JumpHit {
                     row,
                     path: d.path.clone(),
                     line: d.line,
                     column: d.column,
                     sub: d.sub,
-                }),
-                .None => (),
-            },
-            .None => (),
+                })
+            }
         }
     }
     JumpList { title: s.build.target.clone(), hits, current: Option.None }
@@ -162,16 +158,14 @@ pub fn build_list(s: fiveed.app.state.State) -> JumpList {
 /// Rebuild the active jump list's hits after the output grew, keeping the
 /// current index when it still exists.
 pub fn sync(mut s: fiveed.app.state.State) {
-    let cur: Option<u64> = match s.jump_list {
-        .Some(l) => l.current,
-        .None => Option.None,
-    }
+    let cur: Option<u64> = if s.jump_list is .Some(l) { l.current } else { Option.None }
     let fresh = build_list(s)
     let count = fresh.hits.len()
     let next = fresh.clone()
-    let kept: Option<u64> = match cur {
-        .Some(i) => if i < count { Option.Some(i) } else { Option.None },
-        .None => Option.None,
+    let kept: Option<u64> = if cur is .Some(i) {
+        if i < count { Option.Some(i) } else { Option.None }
+    } else {
+        Option.None
     }
     next.current = kept
     s.jump_list = Option.Some(next)
@@ -209,21 +203,18 @@ pub fn want_index(mut s: fiveed.app.state.State) {
 
 /// The jump list, or a message line note when there is none.
 pub fn active(s: fiveed.app.state.State) -> Option<JumpList> {
-    match s.jump_list {
-        .Some(l) => Option.Some(l.clone()),
-        .None => Option.None,
+    if s.jump_list is .Some(l) {
+        return Option.Some(l.clone())
     }
+    Option.None
 }
 
 /// Mark hit `index` as the current jump.
 priv fn set_current(mut s: fiveed.app.state.State, index: u64) {
-    match s.jump_list {
-        .Some(l) => {
-            let next = l.clone()
-            next.current = Option.Some(index)
-            s.jump_list = Option.Some(next)
-        }
-        .None => (),
+    if s.jump_list is .Some(l) {
+        let next = l.clone()
+        next.current = Option.Some(index)
+        s.jump_list = Option.Some(next)
     }
 }
 
@@ -248,10 +239,7 @@ pub struct JumpPoint {
 pub fn push_jump(mut s: fiveed.app.state.State) {
     let i = fiveed.app.state.State.active_index(s)
     let pane = s.panels[i].clone()
-    let path: str = match pane.doc.path() {
-        .Some(p) => p.clone(),
-        .None => "".clone(),
-    }
+    let path: str = pane.doc.path() ?? "".clone()
     let row = pane.doc.buffer.row(pane.view.cursor)
     let start = pane.doc.buffer.start(row)
     s.jumps.push(JumpPoint {
@@ -275,9 +263,10 @@ pub fn pop_jump(mut s: fiveed.app.state.State) -> bool {
     let count = s.panels.len()
     for i in 0..count {
         if s.panels[i].id == point.pane_id {
-            let same = match s.panels[i].doc.path() {
-                .Some(p) => p == point.path,
-                .None => point.path.len() == 0u64,
+            let same = if s.panels[i].doc.path() is .Some(p) {
+                p == point.path
+            } else {
+                point.path.len() == 0u64
             }
             if same {
                 place_cursor(mut s, i, point.at)
@@ -380,19 +369,13 @@ pub fn find_pane(s: fiveed.app.state.State, path: str) -> Option<u64> {
     let active = fiveed.app.state.State.active_index(s)
     let n = s.panels.len()
     if active < n {
-        let name: str = match panes_name(s, active) {
-            .Some(v) => v,
-            .None => "".clone(),
-        }
+        let name: str = panes_name(s, active) ?? "".clone()
         if name.len() > 0u64 && path_matches(name, path) {
             return Option.Some(active)
         }
     }
     for i in 0..n {
-        let name: str = match s.panels[i].doc.path() {
-            .Some(p) => p.clone(),
-            .None => s.panels[i].title(),
-        }
+        let name: str = s.panels[i].doc.path() ?? s.panels[i].title()
         if path_matches(name, path) {
             return Option.Some(i)
         }
@@ -405,10 +388,10 @@ pub fn panes_name(s: fiveed.app.state.State, i: u64) -> Option<str> {
     if i >= s.panels.len() {
         return Option.None
     }
-    match s.panels[i].doc.path() {
-        .Some(p) => Option.Some(p.clone()),
-        .None => Option.Some(s.panels[i].title()),
+    if s.panels[i].doc.path() is .Some(p) {
+        return Option.Some(p.clone())
     }
+    Option.Some(s.panels[i].title())
 }
 
 /// `path` made absolute against the hot directory when it is relative.
@@ -442,10 +425,7 @@ pub fn queue_open(mut s: fiveed.app.state.State, spec: OpenSpec) {
 pub fn record_follow(mut s: fiveed.app.state.State, path: str, line: u64, column: u64) {
     push_jump(mut s)
     sync(mut s)
-    let list = match active(s) {
-        .Some(l) => l,
-        .None => return,
-    }
+    let .Some(list) = active(s) else { return }
     let n = list.hits.len()
     for i in 0..n {
         let h = list.hits[i].clone()
@@ -460,12 +440,9 @@ pub fn record_follow(mut s: fiveed.app.state.State, path: str, line: u64, column
 /// it names, saving the place left on the jump stack. Pure: a file that is
 /// not open is queued for the `Open` job.
 pub fn follow(mut s: fiveed.app.state.State, index: u64) -> bool {
-    let list = match active(s) {
-        .Some(l) => l,
-        .None => {
-            s.note("No jump list")
-            return false
-        }
+    let .Some(list) = active(s) else {
+        s.note("No jump list")
+        return false
     }
     if index >= list.hits.len() {
         s.note("Jump target no longer exists")
@@ -479,34 +456,28 @@ pub fn follow(mut s: fiveed.app.state.State, index: u64) -> bool {
         s.build.scroll = hit.row
         s.build.follow = false
     }
-    match find_pane(s, hit.path.clone()) {
-        .Some(ix) => {
-            let b = s.panels[ix].doc.buffer
-            let off = offset_for(b, hit.line, hit.column)
-            place_cursor(mut s, ix, off)
-            s.active = ix
-            s.focus = fiveed.app.state.Focus.Editor
-            match s.overlay {
-                .Some(.Build) => {
-                    s.overlay = Option.None
-                }
-                _ => (),
-            }
-            s.note("${hit.path}:${hit.line}:${hit.column}")
-            true
+    if find_pane(s, hit.path.clone()) is .Some(ix) {
+        let b = s.panels[ix].doc.buffer
+        let off = offset_for(b, hit.line, hit.column)
+        place_cursor(mut s, ix, off)
+        s.active = ix
+        s.focus = fiveed.app.state.Focus.Editor
+        if s.overlay is .Some(.Build) {
+            s.overlay = Option.None
         }
-        .None => {
-            let abs = resolve(s, hit.path.clone())
-            queue_open(mut s, OpenSpec {
-                paths: single(abs),
-                pane: OPEN_ACTIVE,
-                line: hit.line,
-                column: hit.column,
-                jump: false,
-                on_fail: "Jump file not found".clone(),
-            })
-            true
-        }
+        s.note("${hit.path}:${hit.line}:${hit.column}")
+        true
+    } else {
+        let abs = resolve(s, hit.path.clone())
+        queue_open(mut s, OpenSpec {
+            paths: single(abs),
+            pane: OPEN_ACTIVE,
+            line: hit.line,
+            column: hit.column,
+            jump: false,
+            on_fail: "Jump file not found".clone(),
+        })
+        true
     }
 }
 
@@ -547,19 +518,13 @@ pub fn mode_include_sub(m: JumpMode) -> bool {
 
 /// `goto_next_jump` and friends: move to the next, previous or first jump of the list.
 pub fn next_jump(mut s: fiveed.app.state.State, mode: JumpMode) -> bool {
-    let list = match active(s) {
-        .Some(l) => l,
-        .None => {
-            s.note("No jump list")
-            return false
-        }
+    let .Some(list) = active(s) else {
+        s.note("No jump list")
+        return false
     }
     let n = list.hits.len()
     let all = mode_include_sub(mode)
-    let cur = match list.current {
-        .Some(i) => i,
-        .None => n,
-    }
+    let cur = list.current ?? n
     let found: Option<u64> = if mode_previous(mode) {
         let out: Option<u64> = Option.None
         let i = if cur > n { n } else { cur }
@@ -577,11 +542,10 @@ pub fn next_jump(mut s: fiveed.app.state.State, mode: JumpMode) -> bool {
     } else {
         let start = if mode_first(mode) {
             0u64
+        } else if list.current is .Some(i) {
+            i + 1u64
         } else {
-            match list.current {
-                .Some(i) => i + 1u64,
-                .None => 0u64,
-            }
+            0u64
         }
         let out: Option<u64> = Option.None
         let i = start
@@ -594,13 +558,11 @@ pub fn next_jump(mut s: fiveed.app.state.State, mode: JumpMode) -> bool {
         }
         out
     };
-    match found {
-        .Some(i) => follow(mut s, i),
-        .None => {
-            s.note("No more jumps")
-            false
-        }
+    let .Some(found) = found else {
+        s.note("No more jumps")
+        return false
     }
+    follow(mut s, found)
 }
 
 /// `Return` in a read-only buffer (`if_read_only_goto_position`): go to the
@@ -611,83 +573,61 @@ pub fn jump_at_cursor(mut s: fiveed.app.state.State, same: bool) -> bool {
     let pane = s.panels[i].clone()
     let row = pane.doc.buffer.row(pane.view.cursor)
     let index: Option<u64> = Option.None
-    match active(s) {
-        .Some(l) => {
-            let n = l.hits.len()
-            for k in 0..n {
-                if l.hits[k].row == row && index.is_none() {
-                    index = Option.Some(k)
-                }
+    if active(s) is .Some(l) {
+        let n = l.hits.len()
+        for k in 0..n {
+            if l.hits[k].row == row && index.is_none() {
+                index = Option.Some(k)
             }
         }
-        .None => (),
     }
     if index.is_none() {
         let (start, end) = pane.doc.buffer.line(row)
         let text = bytes_to_str(fiveed.app.editor.slice_bytes(pane.doc.buffer, start, end))
-        match fiveed.project.diagnostics.Diagnostic.parse(text) {
-            .Some(d) => {
-                let list = match active(s) {
-                    .Some(l) => l,
-                    .None => JumpList { title: "*jumps*".clone(), hits: Vec.new<JumpHit>(), current: Option.None },
-                }
-                let count = list.hits.len()
-                list.hits.push(JumpHit {
-                    row,
-                    path: resolve(s, d.path.clone()),
-                    line: d.line,
-                    column: d.column,
-                    sub: d.sub,
-                })
-                s.jump_list = Option.Some(list)
-                index = Option.Some(count)
-            }
-            .None => {
-                s.note("No jump on this line")
-                return false
-            }
+        let .Some(d) = fiveed.project.diagnostics.Diagnostic.parse(text) else {
+            s.note("No jump on this line")
+            return false
         }
+        let list = active(s) ?? JumpList { title: "*jumps*".clone(), hits: Vec.new<JumpHit>(), current: Option.None }
+        let count = list.hits.len()
+        list.hits.push(JumpHit {
+            row,
+            path: resolve(s, d.path.clone()),
+            line: d.line,
+            column: d.column,
+            sub: d.sub,
+        })
+        s.jump_list = Option.Some(list)
+        index = Option.Some(count)
     }
-    let idx = match index {
-        .Some(v) => v,
-        .None => return false,
-    };
+    let .Some(idx) = index else { return false }
     if same {
         return follow(mut s, idx)
     }
-    match other_ix(s) {
-        .Some(other) => {
-            let hit = match active(s) {
-                .Some(l) => l.hits[idx].clone(),
-                .None => return false,
-            };
-            push_jump(mut s)
-            set_current(mut s, idx)
-            match find_pane(s, hit.path.clone()) {
-                .Some(ix) => {
-                    let b = s.panels[ix].doc.buffer
-                    let off = offset_for(b, hit.line, hit.column)
-                    place_cursor(mut s, ix, off)
-                    s.active = ix
-                    s.focus = fiveed.app.state.Focus.Editor
-                    s.note("${hit.path}:${hit.line}:${hit.column}")
-                    true
-                }
-                .None => {
-                    let abs = resolve(s, hit.path.clone())
-                    queue_open(mut s, OpenSpec {
-                        paths: single(abs),
-                        pane: other.to_i64(),
-                        line: hit.line,
-                        column: hit.column,
-                        jump: false,
-                        on_fail: "Jump file not found".clone(),
-                    })
-                    true
-                }
-            }
-        }
-        .None => follow(mut s, idx),
+    let .Some(other) = other_ix(s) else { return follow(mut s, idx) }
+    let .Some(l) = active(s) else { return false }
+    let hit = l.hits[idx].clone()
+    push_jump(mut s)
+    set_current(mut s, idx)
+    if find_pane(s, hit.path.clone()) is .Some(ix) {
+        let b = s.panels[ix].doc.buffer
+        let off = offset_for(b, hit.line, hit.column)
+        place_cursor(mut s, ix, off)
+        s.active = ix
+        s.focus = fiveed.app.state.Focus.Editor
+        s.note("${hit.path}:${hit.line}:${hit.column}")
+        true
+    } else {
+        let abs = resolve(s, hit.path.clone())
+        queue_open(mut s, OpenSpec {
+            paths: single(abs),
+            pane: other.to_i64(),
+            line: hit.line,
+            column: hit.column,
+            jump: false,
+            on_fail: "Jump file not found".clone(),
+        })
+        true
     }
 }
 
@@ -708,17 +648,11 @@ pub fn definition_at_cursor(mut s: fiveed.app.state.State) -> bool {
     let pane = s.panels[i].clone()
     let pos = pane.view.cursor
     let revision = pane.doc.buffer.revision()
-    let slot = match fresh_slot(s, pane.id, revision) {
-        .Some(v) => v,
-        .None => {
-            s.note("Indexing; try again")
-            return false
-        }
+    let .Some(slot) = fresh_slot(s, pane.id, revision) else {
+        s.note("Indexing; try again")
+        return false
     }
-    let token = match fiveed.syntax.index.Index.at(s.indexes[slot].index, pos) {
-        .Some(t) => t,
-        .None => return false,
-    };
+    let .Some(token) = fiveed.syntax.index.Index.at(s.indexes[slot].index, pos) else { return false }
     let start = token.at()
     let end = token.end()
     if end <= start || end - start > MAX_QUERY_INPUT || end > pane.doc.buffer.len() {
@@ -732,39 +666,29 @@ pub fn definition_at_cursor(mut s: fiveed.app.state.State) -> bool {
         if target_pane.is_none() {
             let other = s.panels[j].clone()
             let rev = other.doc.buffer.revision()
-            match fresh_slot(s, other.id, rev) {
-                .Some(oslot) => {
-                    let idx = s.indexes[oslot].index
-                    let syms = idx.symbols
-                    let m = syms.len()
-                    for k in 0..m {
-                        if target_pane.is_none() && std.bytes.eq(syms[k].name.view_of(), name.view_of()) {
-                            target_pane = Option.Some(j)
-                            target_at = Option.Some(syms[k].offset)
-                        }
+            if fresh_slot(s, other.id, rev) is .Some(oslot) {
+                let idx = s.indexes[oslot].index
+                let syms = idx.symbols
+                let m = syms.len()
+                for k in 0..m {
+                    if target_pane.is_none() && std.bytes.eq(syms[k].name.view_of(), name.view_of()) {
+                        target_pane = Option.Some(j)
+                        target_at = Option.Some(syms[k].offset)
                     }
                 }
-                .None => (),
             }
         }
     }
-    match target_pane {
-        .Some(j) => {
-            let off = match target_at {
-                .Some(v) => v,
-                .None => 0u64,
-            }
-            push_jump(mut s)
-            place_cursor(mut s, j, off)
-            s.active = j
-            s.focus = fiveed.app.state.Focus.Editor
-            let title = fiveed.app.state.safe_text(s.panels[j].title())
-            let row = s.panels[j].doc.buffer.row(s.panels[j].view.cursor)
-            s.note("${title}:${row + 1u64}")
-            true
-        }
-        .None => false,
-    }
+    let .Some(j) = target_pane else { return false }
+    let off = target_at ?? 0u64
+    push_jump(mut s)
+    place_cursor(mut s, j, off)
+    s.active = j
+    s.focus = fiveed.app.state.Focus.Editor
+    let title = fiveed.app.state.safe_text(s.panels[j].title())
+    let row = s.panels[j].doc.buffer.row(s.panels[j].view.cursor)
+    s.note("${title}:${row + 1u64}")
+    true
 }
 
 /// One symbol hit built from an index: `(offset, kind)` in source order.
@@ -793,10 +717,7 @@ priv fn pane_symbols(
     }
     let pane = s.panels[ix].clone()
     let rev = pane.doc.buffer.revision()
-    let slot = match fresh_slot(s, pane.id, rev) {
-        .Some(v) => v,
-        .None => return,
-    }
+    let .Some(slot) = fresh_slot(s, pane.id, rev) else { return }
     let _ = local_only
     let idx = s.indexes[slot].index
     let syms = idx.symbols
@@ -872,10 +793,7 @@ pub fn collect_symbols(
         }
         let pane = s.panels[ix].clone()
         let path_opt = pane.doc.path()
-        let name: str = match path_opt {
-            .Some(p) => p.clone(),
-            .None => pane.title(),
-        }
+        let name: str = path_opt ?? pane.title()
         let clean = fiveed.app.state.safe_text(name.clone())
         let found = Vec.new<SymHit>()
         pane_symbols(s, ix, local, every, mut found, budget)
@@ -1005,19 +923,15 @@ pub fn function_list(mut s: fiveed.app.state.State, all: bool) -> bool {
 /// `view_jump_list_with_lister` (`Space s j`): the jumps of the active
 /// jump list in a lister.
 pub fn jump_lister(mut s: fiveed.app.state.State) -> bool {
-    let list = match active(s) {
-        .Some(l) => l,
-        .None => {
-            s.note("No jump list")
-            return false
-        }
+    let .Some(list) = active(s) else {
+        s.note("No jump list")
+        return false
     }
     let lines = Vec.new<str>()
     let n = s.build.output.len()
     for i in 0..n {
-        match s.build.output.get_view(i) {
-            .Some(line) => lines.push(line.to_owned()),
-            .None => (),
+        if s.build.output.get_view(i) is .Some(line) {
+            lines.push(line.to_owned())
         }
     }
     let hits = list.hits
@@ -1090,12 +1004,13 @@ pub fn quoted_path(s: fiveed.app.state.State, ix: u64) -> Option<str> {
     let pos = pane.view.cursor
     let row = pane.doc.buffer.row(pos)
     let (start, end) = pane.doc.buffer.line(row)
-    let parent: str = match pane.doc.path() {
-        .Some(p) => match (try std.path.parent(p)) {
+    let parent: str = if pane.doc.path() is .Some(p) {
+        match (try std.path.parent(p)) {
             .Ok(v) => v,
             .Err(_) => s.root.clone(),
-        },
-        .None => s.root.clone(),
+        }
+    } else {
+        s.root.clone()
     }
     let line = fiveed.app.editor.slice_bytes(pane.doc.buffer, start, end)
     let n = line.len()
@@ -1105,32 +1020,27 @@ pub fn quoted_path(s: fiveed.app.state.State, ix: u64) -> Option<str> {
     let i = 0u64
     while i < n {
         if line[i] == '"' {
-            match first {
-                .Some(a) => {
-                    if a <= at && at <= i && pair.is_none() {
-                        pair = Option.Some((a, i))
-                    }
-                    first = Option.None
+            if first is .Some(a) {
+                if a <= at && at <= i && pair.is_none() {
+                    pair = Option.Some((a, i))
                 }
-                .None => {
-                    first = Option.Some(i)
-                }
+                first = Option.None
+            } else {
+                first = Option.Some(i)
             }
         }
         i = i + 1u64
     }
-    match pair {
-        .Some(p) => {
-            let lo = p.0 + 1u64
-            let hi = p.1
-            if hi <= lo {
-                return Option.Some(std.path.join_in(std.path.host_flavor(), parent, ""))
-            }
-            let name = bytes_to_str(fiveed.app.editor.slice_bytes(pane.doc.buffer, start + lo, start + hi))
-            Option.Some(std.path.join_in(std.path.host_flavor(), parent, name))
+    if pair is .Some(p) {
+        let lo = p.0 + 1u64
+        let hi = p.1
+        if hi <= lo {
+            return Option.Some(std.path.join_in(std.path.host_flavor(), parent, ""))
         }
-        .None => Option.None,
+        let name = bytes_to_str(fiveed.app.editor.slice_bytes(pane.doc.buffer, start + lo, start + hi))
+        return Option.Some(std.path.join_in(std.path.host_flavor(), parent, name))
     }
+    Option.None
 }
 
 /// `open_matching_file_cpp`: `foo.c` <-> `foo.h` candidates for `path`
@@ -1147,10 +1057,8 @@ pub fn cpp_candidates(path: str) -> Vec<str> {
         .Err(_) => "".clone(),
     }
     let dot = last_dot(base)
-    let (stem, ext) = match dot {
-        .Some(d) => ("${base[0..d]}", "${base[d + 1u64..base.len()]}"),
-        .None => return out,
-    }
+    let .Some(d) = dot else { return out }
+    let (stem, ext) = ("${base[0..d]}", "${base[d + 1u64..base.len()]}")
     let exts: [str; 4] = if ext == "c" || ext == "cpp" || ext == "cc" || ext == "cxx" {
         ["h", "hpp", "hh", "hxx"]
     } else {
@@ -1166,19 +1074,21 @@ pub fn cpp_candidates(path: str) -> Vec<str> {
 
 /// Index of the last `.` in `name`, if any (a leading dot is ignored).
 priv fn last_dot(name: str) -> Option<u64> {
-    match std.bytes.rfind_byte(name, 46u8) {
-        .Some(d) => if d == 0u64 { Option.None } else { Option.Some(d) },
-        .None => Option.None,
+    let .Some(d) = std.bytes.rfind_byte(name, 46u8) else { return Option.None }
+    if d == 0u64 {
+        return Option.None
     }
+    Option.Some(d)
 }
 
 /// File extensions `open_all_code` accepts: the base lexer set plus the other
 /// `treat_as_code` entries (`docs/code-index.md`).
 pub fn code_extensions(s: fiveed.app.state.State) -> Vec<str> {
     let out = Vec.new<str>()
-    let configured: str = match s.config.string("treat_as_code") {
-        .Some(v) => v.to_owned(),
-        .None => ".cpp.c.h.hpp.cc.cs.java.rs.glsl.m.mm".clone(),
+    let configured: str = if s.config.string("treat_as_code") is .Some(v) {
+        v.to_owned()
+    } else {
+        ".cpp.c.h.hpp.cc.cs.java.rs.glsl.m.mm".clone()
     }
     let n = configured.len()
     let i = 0u64
@@ -1202,17 +1112,13 @@ pub fn code_extensions(s: fiveed.app.state.State) -> Vec<str> {
 
 /// Whether `name` (a file name) has an extension in `exts`.
 pub fn has_extension(name: str, exts: Vec<str>) -> bool {
-    match last_dot(name) {
-        .Some(d) => {
-            let ext = name[d + 1u64..name.len()]
-            let n = exts.len()
-            for i in 0..n {
-                if exts[i] == ext {
-                    return true
-                }
-            }
-            false
+    let .Some(d) = last_dot(name) else { return false }
+    let ext = name[d + 1u64..name.len()]
+    let n = exts.len()
+    for i in 0..n {
+        if exts[i] == ext {
+            return true
         }
-        .None => false,
     }
+    false
 }

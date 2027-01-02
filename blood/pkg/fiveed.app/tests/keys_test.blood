@@ -799,7 +799,8 @@ test "keys: Insert mode Escape returns to command and v types" {
 
 test "keys: every COMMANDS entry has an apply arm" {
     let n = fiveed.config.commands.COMMANDS.len()
-    assert n == 222u64
+    // 215 after CLN-07 deleted the 7 inert Toggle* commands.
+    assert n == 215u64
     for entry in fiveed.config.commands.COMMANDS {
         let state = keys_empty_state()?
         let _act = fiveed.app.keys.apply(mut state, entry.id)
@@ -1347,86 +1348,68 @@ test "keys: a config snippets list replaces the built-in table" {
 }
 
 // ---------------------------------------------------------------------------
-// theme/font keys and interface toggles
+// theme/font keys
 // ---------------------------------------------------------------------------
 
-test "keys: theme and font config keys are parsed and stored" {
+test "keys: theme config keys stay parseable and live readers read them" {
+    // CLN-08: the ThemeConfig projection was deleted; the config keys stay
+    // parseable and the live readers (theme.configured / ambient.configured
+    // and the config flags) read the Config directly.
     let cfg = fiveed.config.parse.Config.parse(
-        "cursor_roundness=10;mark_thickness=3;lister_roundness=20;default_font_name=\"FiraCode.ttf\";default_font_size=16;default_font_hinting=true;ui_font_name=\"Inter.ttf\";ui_font_size=14;default_font_aa_mode=\"1bit\";default_theme_name=\"navy\";animation_idle_timeout=0;use_file_bars=false;hide_file_bar_in_ui=false;enable_virtual_whitespace=false;virtual_whitespace_regular_indent=2;enable_undo_fade_out=false;use_paren_helper=false;use_comment_keyword=false;show_line_number_margins=false;enable_output_wrapping=true;highlight_line_at_cursor=true;use_error_highlight=false;use_jump_highlight=false;use_scope_highlight=false;",
+        "cursor_roundness=10;mark_thickness=3;lister_roundness=20;default_font_name=\"FiraCode.ttf\";default_font_size=16;default_font_hinting=true;ui_font_name=\"Inter.ttf\";ui_font_size=14;default_font_aa_mode=\"1bit\";default_theme_name=\"slate\";animation_idle_timeout=0;use_file_bars=false;hide_file_bar_in_ui=false;enable_virtual_whitespace=false;virtual_whitespace_regular_indent=2;enable_undo_fade_out=false;use_paren_helper=false;use_comment_keyword=false;show_line_number_margins=false;enable_output_wrapping=true;highlight_line_at_cursor=true;use_error_highlight=false;use_jump_highlight=false;use_scope_highlight=false;ambient_effect=\"stars\";",
     )?
     let s = fiveed.app.state.State.new(cfg)
-    assert s.theme.cursor_roundness == 10u32
-    assert s.theme.mark_thickness == 3u32
-    assert s.theme.lister_roundness == 20u32
-    assert s.theme.font_name == "FiraCode.ttf"
-    assert s.theme.font_size == 16u32
-    assert s.theme.font_hinting
-    assert s.theme.ui_font_name == "Inter.ttf"
-    assert s.theme.ui_font_size == 14u32
-    assert s.theme.font_aa_mode == "1bit"
-    assert s.theme.theme_name == "navy"
-    assert s.theme.animation_idle_timeout == 0u32
-    assert !s.theme.use_file_bars
-    assert !s.theme.hide_file_bar_in_ui
-    assert !s.theme.enable_virtual_whitespace
-    assert s.theme.virtual_whitespace_regular_indent == 2u32
-    assert !s.theme.enable_undo_fade_out
-    assert !s.theme.use_paren_helper
-    assert !s.theme.use_comment_keywords
-    assert !s.theme.show_line_number_margins
-    assert s.theme.enable_output_wrapping
-    assert s.theme.highlight_line_at_cursor
-    assert !s.theme.use_error_highlight
-    assert !s.theme.use_jump_highlight
-    assert !s.theme.use_scope_highlight
+    assert (s.config.number("cursor_roundness") ?? 0u32) == 10u32
+    assert (s.config.number("mark_thickness") ?? 0u32) == 3u32
+    assert (s.config.number("lister_roundness") ?? 0u32) == 20u32
+    assert (s.config.number("virtual_whitespace_regular_indent") ?? 0u32) == 2u32
+    assert (s.config.number("animation_idle_timeout") ?? 1u32) == 0u32
+    let font_name: str = match s.config.string("default_font_name") {
+        .Some(v) => v.to_owned(),
+        .None => "".clone(),
+    }
+    assert font_name == "FiraCode.ttf"
+    assert !s.config.flag("use_file_bars", true)
+    assert !s.config.flag("hide_file_bar_in_ui", true)
+    assert !s.config.flag("enable_virtual_whitespace", true)
+    assert !s.config.flag("enable_undo_fade_out", true)
+    assert !s.config.flag("use_error_highlight", true)
+    assert !s.config.flag("use_jump_highlight", true)
+    assert s.config.flag("show_line_number_margins", true) == false
+    assert s.config.flag("enable_output_wrapping", false)
+    assert s.config.flag("highlight_line_at_cursor", false)
+    // The live readers see the configured palette and ambience.
+    assert fiveed.app.theme.configured(s) is .Slate
+    assert fiveed.app.ambient.configured(s) is .Stars
 
-    // Roundness clamps to 0..50 per docs/config.md.
-    let clamped = fiveed.config.parse.Config.parse(
-        "cursor_roundness=99;lister_roundness=80;",
-    )?
-    let c = fiveed.app.state.State.new(clamped)
-    assert c.theme.cursor_roundness == 50u32
-    assert c.theme.lister_roundness == 50u32
-
-    // Defaults from docs/config.md.
+    // Defaults from docs/config.md when the keys are absent.
     let d = keys_empty_state()?
-    assert d.theme.cursor_roundness == 45u32
-    assert d.theme.mark_thickness == 2u32
-    assert d.theme.lister_roundness == 12u32
-    assert d.theme.font_name == "adwaita-mono.ttf"
-    assert d.theme.font_size == 13u32
-    assert d.theme.ui_font_name == "Inter-SemiBold.ttf"
-    assert d.theme.ui_font_size == 12u32
-    assert d.theme.font_aa_mode == "8bit"
-    assert d.theme.theme_name == "ink"
-    assert d.theme.use_file_bars
-    assert d.theme.hide_file_bar_in_ui
-    assert d.theme.enable_virtual_whitespace
-    assert d.theme.virtual_whitespace_regular_indent == 4u32
-    assert d.theme.enable_undo_fade_out
-    assert d.theme.use_paren_helper
-    assert d.theme.use_comment_keywords
-    assert d.theme.show_line_number_margins
-    assert !d.theme.enable_output_wrapping
-    assert !d.theme.highlight_line_at_cursor
+    assert fiveed.app.theme.configured(d) is .Ink
+    assert fiveed.app.ambient.configured(d) is .Dither
 
-    // The toggle commands flip the stored State fields.
-    let t = keys_empty_state()?
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleVirtualWhitespace)
-    assert !t.theme.enable_virtual_whitespace
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleParenMatchingHelper)
-    assert !t.theme.use_paren_helper
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleLineNumbers)
-    assert !t.theme.show_line_number_margins
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleHighlightLineAtCursor)
-    assert t.theme.highlight_line_at_cursor
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleHighlightEnclosingScopes)
-    assert !t.theme.use_scope_highlight
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleShowWhitespace)
-    assert t.theme.show_whitespace
-    let _ = fiveed.app.keys.apply(mut t, fiveed.config.commands.Command.ToggleLineWrap)
-    assert t.theme.enable_output_wrapping
-    check_invariants(t)
+    // Unknown theme/ambience names fall back to ink/dither.
+    let unknown = fiveed.config.parse.Config.parse(
+        "default_theme_name=\"navy\";ambient_effect=\"plasma\";",
+    )?
+    let u = fiveed.app.state.State.new(unknown)
+    assert fiveed.app.theme.configured(u) is .Ink
+    assert fiveed.app.ambient.configured(u) is .Dither
+
+    // CLN-07: the 7 inert Toggle* commands were deleted; the command table
+    // must no longer name any of them.
+    let gone = [
+        "toggle_highlight_enclosing_scopes",
+        "toggle_highlight_line_at_cursor",
+        "toggle_line_numbers",
+        "toggle_line_wrap",
+        "toggle_paren_matching_helper",
+        "toggle_show_whitespace",
+        "toggle_virtual_whitespace",
+    ]
+    for name in gone {
+        assert fiveed.app.keys.command_by_name(name) is .None
+    }
+    check_invariants(d)
 }
 
 // ---------------------------------------------------------------------------

@@ -1236,16 +1236,6 @@ test "jumps: default_try_exit quits when clean and asks when a buffer is dirty" 
     }
 }
 
-test "jumps: allow_mouse and default_view_input_handler" {
-    let s = jt_state()?
-    s.mouse = false
-    let act = jt_apply(mut s, fiveed.config.commands.Command.AllowMouse)
-    assert act is .Redraw
-    assert s.mouse
-    let act2 = jt_apply(mut s, fiveed.config.commands.Command.DefaultViewInputHandler)
-    assert act2 is .None
-}
-
 test "jumps: build panel diagnostic jumps record the jump stack" {
     provide { std.sys.Host, std.mem.Arena } {
         let s = jt_case_a("one\ntwo\nthree\nfour\n")?

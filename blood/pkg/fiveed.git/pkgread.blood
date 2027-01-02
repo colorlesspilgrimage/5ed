@@ -195,10 +195,7 @@ priv fn parse_section_header(inner: str) -> Option<(str, str)> {
         return Option.None
     }
     let q: Option<u64> = std.text.find_sub_in(t, 0u64, t.len(), "\"")
-    let qat: u64 = match q {
-        .Some(i) => i,
-        .None => t.len(),
-    }
+    let qat: u64 = q ?? t.len()
     let name_raw: str = trim_right_ws(t[0u64..qat].clone())
     if name_raw.len() == 0u64 {
         return Option.None
@@ -325,9 +322,8 @@ priv fn read_config_file(path: str) -> Option<Config> needs { std.sys.Fs } {
         std.sys.IoError { kind: std.sys.IoKind.NotDir, .. } => return Option.Some(Config.empty()),
         _ => return Option.None,
     }
-    let raw: std.bytes.Bytes = match raw_opt {
-        .Some(b) => b,
-        .None => return Option.Some(Config.empty()),
+    let .Some(raw) = move raw_opt else {
+        return Option.Some(Config.empty())
     }
     let text: str = std.text.from_utf8_lossy(raw.view_of())
     if has_lossy(text.clone()) {
@@ -360,9 +356,8 @@ priv fn load_config_file(
     path: str,
 ) -> Option<Vec<ConfigEntry>> needs { std.sys.Fs } {
     let parsed_opt: Option<Config> = read_config_file(path)
-    let parsed: Config = match parsed_opt {
-        .Some(c) => c,
-        .None => return Option.None,
+    let .Some(parsed) = move parsed_opt else {
+        return Option.None
     }
     Option.Some(append_entries(out, parsed))
 }
@@ -374,59 +369,54 @@ priv fn load_config_file(
 /// `None` when any file is unreadable or unparseable.
 pub fn read_effective_config(repo: git.Repo) -> Option<Config> needs { std.sys.Fs, std.sys.Env } {
     let out: Vec<ConfigEntry> = Vec.new()
-    let nosystem: bool = match std.sys.Env.var("GIT_CONFIG_NOSYSTEM") {
-        .Some(v) => v.len() > 0u64 && v != "0" && v != "false",
-        .None => false,
+    let nosystem: bool = if std.sys.Env.var("GIT_CONFIG_NOSYSTEM") is .Some(v) {
+        v.len() > 0u64 && v != "0" && v != "false"
+    } else {
+        false
     }
     if !nosystem {
-        let sys_path: str = match std.sys.Env.var("GIT_CONFIG_SYSTEM") {
-            .Some(v) => v,
-            .None => "/etc/gitconfig",
-        }
+        let sys_path: str = std.sys.Env.var("GIT_CONFIG_SYSTEM") ?? "/etc/gitconfig"
         if sys_path.len() > 0u64 {
-            match load_config_file(out, sys_path) {
-                .Some(next) => out = next,
-                .None => return Option.None,
+            let .Some(next) = load_config_file(out, sys_path) else {
+                return Option.None
             }
+            out = next
         }
     }
     let global_override: Option<str> = std.sys.Env.var("GIT_CONFIG_GLOBAL")
-    match global_override {
-        .Some(path) => {
-            if path.len() > 0u64 {
-                match load_config_file(out, path) {
-                    .Some(next) => out = next,
-                    .None => return Option.None,
-                }
+    if global_override is .Some(path) {
+        if path.len() > 0u64 {
+            let .Some(next) = load_config_file(out, path) else {
+                return Option.None
             }
-        },
-        .None => {
-            let home_opt: Option<str> = std.sys.Env.var("HOME")
-            let xdg: Option<str> = std.sys.Env.var("XDG_CONFIG_HOME")
-            if xdg is .Some(dir) {
-                if dir.len() > 0u64 {
-                    let .Some(next) = load_config_file(out, "${dir}/git/config") else {
-                        return Option.None
-                    }
-                    out = next
+            out = next
+        }
+    } else {
+        let home_opt: Option<str> = std.sys.Env.var("HOME")
+        let xdg: Option<str> = std.sys.Env.var("XDG_CONFIG_HOME")
+        if xdg is .Some(dir) {
+            if dir.len() > 0u64 {
+                let .Some(next) = load_config_file(out, "${dir}/git/config") else {
+                    return Option.None
                 }
-            } else if home_opt is .Some(home) {
-                if home.len() > 0u64 {
-                    let .Some(next) = load_config_file(out, "${home}/.config/git/config") else {
-                        return Option.None
-                    }
-                    out = next
-                }
+                out = next
             }
-            if home_opt is .Some(home) {
-                if home.len() > 0u64 {
-                    let .Some(next) = load_config_file(out, "${home}/.gitconfig") else {
-                        return Option.None
-                    }
-                    out = next
+        } else if home_opt is .Some(home) {
+            if home.len() > 0u64 {
+                let .Some(next) = load_config_file(out, "${home}/.config/git/config") else {
+                    return Option.None
                 }
+                out = next
             }
-        },
+        }
+        if home_opt is .Some(home) {
+            if home.len() > 0u64 {
+                let .Some(next) = load_config_file(out, "${home}/.gitconfig") else {
+                    return Option.None
+                }
+                out = next
+            }
+        }
     }
     let .Some(next) = load_config_file(out, std.path.join(repo.common_dir, "config")) else {
         return Option.None
@@ -467,22 +457,22 @@ pub fn parse_config_text(text: str) -> Option<Config> {
                 return Option.None
             }
             let inner: str = logical[1u64..logical.len() - 1u64].clone()
-            match parse_section_header(inner) {
-                .Some(parsed) => {
-                    section = parsed.0
-                    sub = parsed.1
-                },
-                .None => return Option.None,
+            let .Some(parsed) = parse_section_header(inner) else {
+                return Option.None
             }
+            section = parsed.0
+            sub = parsed.1
         } else {
             let eq: Option<u64> = std.text.find_sub_in(logical, 0u64, logical.len(), "=")
-            let key_raw: str = match eq {
-                .Some(at) => logical[0u64..at].clone(),
-                .None => logical.clone(),
+            let key_raw: str = if eq is .Some(at) {
+                logical[0u64..at].clone()
+            } else {
+                logical.clone()
             }
-            let val_raw: str = match eq {
-                .Some(at) => logical[at + 1u64..].clone(),
-                .None => "",
+            let val_raw: str = if eq is .Some(at) {
+                logical[at + 1u64..].clone()
+            } else {
+                ""
             }
             let key_t: str = trim_right_ws(key_raw.clone())
             if key_t.len() == 0u64 {
@@ -495,9 +485,8 @@ pub fn parse_config_text(text: str) -> Option<Config> {
                 }
                 k = k + 1u64
             }
-            let value: str = match parse_value(val_raw) {
-                .Some(v) => v,
-                .None => return Option.None,
+            let .Some(value) = parse_value(val_raw) else {
+                return Option.None
             }
             cfg.entries.push(ConfigEntry {
                 section: section.clone(),
@@ -579,15 +568,14 @@ pub fn attributes_present(repo: git.Repo, path: str) -> bool needs { std.sys.Fs,
     let at: u64 = 0u64
     while at < path.len() {
         let hit: Option<u64> = std.text.find_sub_in(path, at, path.len(), "/")
-        match hit {
-            .Some(slash) => {
-                let dir: str = path[0u64..slash].clone()
-                if exists_regular(std.path.join(repo.root, "${dir}/.gitattributes")) {
-                    return true
-                }
-                at = slash + 1u64
-            },
-            .None => at = path.len(),
+        if hit is .Some(slash) {
+            let dir: str = path[0u64..slash].clone()
+            if exists_regular(std.path.join(repo.root, "${dir}/.gitattributes")) {
+                return true
+            }
+            at = slash + 1u64
+        } else {
+            at = path.len()
         }
     }
     // Global attributes file: $XDG_CONFIG_HOME/git/attributes or
@@ -709,9 +697,10 @@ pub fn unique_short(store: git.object.Store, id: git.Oid, abbrev: u64) -> Option
 /// Whether `id` abbreviates to exactly `len` digits with no collision, as
 /// `pkg/diff.format_file_patch` hardcodes 7 digits.
 pub fn short_ok(store: git.object.Store, id: git.Oid, len: u64) -> bool needs { std.sys.Fs } {
-    match unique_short(store, id, len) {
-        .Some(s) => s.len() == len,
-        .None => false,
+    if unique_short(store, id, len) is .Some(s) {
+        s.len() == len
+    } else {
+        false
     }
 }
 
@@ -733,9 +722,10 @@ pub fn short_ok_any(store: git.object.Store, id: git.Oid, len: u64) -> bool need
         git.Error.AmbiguousPrefix => return false,
         _ => return false,
     }
-    match resolved {
-        .Some(got) => got == id,
-        .None => false,
+    if resolved is .Some(got) {
+        got == id
+    } else {
+        false
     }
 }
 
@@ -770,9 +760,10 @@ pub fn history_guards_ok(repo: git.Repo) -> bool needs { std.sys.Fs } {
     } catch {
         _ => Option.None,
     }
-    match replaced {
-        .Some(list) => list.len() == 0u64,
-        .None => false,
+    if replaced is .Some(list) {
+        list.len() == 0u64
+    } else {
+        false
     }
 }
 

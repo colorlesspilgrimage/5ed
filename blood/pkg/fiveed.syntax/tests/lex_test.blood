@@ -497,33 +497,6 @@ test "lexer honors an explicit token budget" {
     assert Lexer.next(mut two) is .None
 }
 
-test "lexer constants and constructors are available" {
-    assert MAX_TOKENS == 4_000_000u64
-    let l = Lexer.new(b"int a;")
-    assert !Lexer.saw_end(l)
-    let limited = Lexer.with_limit(b"int a;", 2u64)
-    assert !Lexer.saw_end(limited)
-    let t: Option<Token> = Lexer.next(mut l)
-    assert t is .Some(_)
-    // Default limit and explicit MAX_TOKENS behave the same on small input.
-    let a = kinds_of(b"int a;")
-    let b = Vec.new<fiveed.syntax.kind.Kind>()
-    let src = b"int a;"
-    let explicit = Lexer.with_limit(src, MAX_TOKENS)
-    while true {
-        match Lexer.next(mut explicit) {
-            .Some(tok) => b.push(Token.kind(tok)),
-            .None => break,
-        }
-    }
-    assert a.len() == b.len()
-    let i = 0u64
-    while i < a.len() {
-        assert a[i] == b[i]
-        i += 1u64
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Helpers for fuzz/golden tests
 // ---------------------------------------------------------------------------

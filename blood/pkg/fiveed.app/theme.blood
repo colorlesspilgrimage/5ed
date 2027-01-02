@@ -146,10 +146,19 @@ pub fn tui_theme(n: Name, insert: bool, depth: std.sys.ColorDepth) -> tui.Theme 
     }
 }
 
+/// The configured palette name (`default_theme_name`, default `ink`).
+pub fn configured(s: fiveed.app.state.State) -> Name {
+    if s.config.string("default_theme_name") is .Some(v) {
+        parse(v.to_owned())
+    } else {
+        Name.Ink
+    }
+}
+
 /// The theme for the shell's current state: the configured palette, with the
 /// insert accent when the editor is in insert mode.
 pub fn active(s: fiveed.app.state.State, depth: std.sys.ColorDepth) -> tui.Theme {
-    let n = parse(s.theme.theme_name)
+    let n = configured(s)
     let insert = s.edit_mode is fiveed.app.state.EditMode.Insert
     tui_theme(n, insert, depth)
 }

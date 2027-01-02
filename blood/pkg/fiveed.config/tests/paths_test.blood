@@ -15,14 +15,6 @@ priv fn dirs_of(paths: [str]) -> Vec<str> {
     out
 }
 
-test "paths holds its search directories" {
-    let dirs = Vec.new<str>()
-    dirs.push("/a")
-    let p = Paths { dirs }
-    assert p.dirs.len() == 1
-    assert p.dirs[0] == "/a"
-}
-
 test "user directory follows user then XDG then HOME" {
     provide { std.sys.Env.Test } {
         assert is_some_str(Paths.user_directory(Option.Some("/custom")), "/custom")

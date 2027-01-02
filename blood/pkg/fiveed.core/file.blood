@@ -286,12 +286,20 @@ priv fn Document.unchanged_entry(d: Document) -> str needs { std.sys.Fs } fails 
 pub fn Document.rename(mut d: Document, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let target_abs: str = absolute(target)?
     let source: str = d.unchanged_entry()?
-    // Rust uses renameat2(RENAME_NOREPLACE); std.sys.Fs.rename replaces, so
-    // refuse an existing target first (MemFs/SystemFs have no noreplace op).
-    if std.sys.Fs.exists(target_abs)? {
-        fail std.sys.io(std.sys.IoKind.Exists, target_abs.clone())
+    // Rust uses renameat2(RENAME_NOREPLACE); std.sys.Fs has no noreplace op, so
+    // claim the target with an O_EXCL create as a lock before the rename: nothing
+    // else can create it in between, and a failed rename unlinks the lock.
+    let lock: std.os.Fd = std.sys.Fs.open_mode_os(
+        std.path.OsPath.from_str(target_abs),
+        std.sys.OpenHow.CreateNew,
+        0o600u32,
+    )?
+    errdefer {
+        std.sys.Fs.close_quiet(move lock)
+        remove_quiet(target_abs.clone())
     }
     std.sys.Fs.rename(source, target_abs)?
+    std.sys.Fs.close_quiet(move lock)
     d.path = Option.Some(target_abs)
 }
 
@@ -451,10 +459,19 @@ priv fn Document.persist(
         }
         std.sys.Fs.rename(temp, target)?
     } else {
-        if std.sys.Fs.exists(target)? {
-            fail std.sys.io(std.sys.IoKind.Exists, target.clone())
+        // No renameat2(RENAME_NOREPLACE): claim the target with an O_EXCL create
+        // as a lock before the rename and unlink the lock on failure.
+        let lock: std.os.Fd = std.sys.Fs.open_mode_os(
+            std.path.OsPath.from_str(target),
+            std.sys.OpenHow.CreateNew,
+            0o600u32,
+        )?
+        errdefer {
+            std.sys.Fs.close_quiet(move lock)
+            remove_quiet(target.clone())
         }
         std.sys.Fs.rename(temp, target)?
+        std.sys.Fs.close_quiet(move lock)
     }
     // Make the new directory entry durable as well as the contents. The file
     // is already replaced, so a failure here cannot be reported as failed.

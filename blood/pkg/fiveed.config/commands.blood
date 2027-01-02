@@ -204,13 +204,6 @@ pub enum Command {
     SwapPanels,
     ToLowercase,
     ToUppercase,
-    ToggleHighlightEnclosingScopes,
-    ToggleHighlightLineAtCursor,
-    ToggleLineNumbers,
-    ToggleLineWrap,
-    ToggleParenMatchingHelper,
-    ToggleShowWhitespace,
-    ToggleVirtualWhitespace,
     UncommentLine,
     Undo,
     UndoAllBuffers,
@@ -236,7 +229,7 @@ pub struct Entry {
     pub description: str,
 }
 
-pub const COMMANDS: [Entry; 222] = [
+pub const COMMANDS: [Entry; 215] = [
     Entry { id: Command.AgentClose, name: "agent_close", interactive: false, description: "Stops the active agent: ends its program and clears its status from the status bar." },
     Entry { id: Command.AgentFollowToggle, name: "agent_follow_toggle", interactive: false, description: "Turns follow mode on or off. With follow on, the editor panel shows the file the agent changed last, at the change, until you press a key or click in an editor panel." },
     Entry { id: Command.AgentMessage, name: "agent_message", interactive: false, description: "Opens the Message agent prompt. The text you type is written to the active agent's input, followed by Return; when no agent is running the first configured agent is started first. Output appears in the read-only *agent* buffer." },
@@ -437,13 +430,6 @@ pub const COMMANDS: [Entry; 222] = [
     Entry { id: Command.SwapPanels, name: "swap_panels", interactive: false, description: "Swaps the active panel with its sibling." },
     Entry { id: Command.ToLowercase, name: "to_lowercase", interactive: false, description: "Converts all ascii text in the range between the cursor and the mark to lowercase." },
     Entry { id: Command.ToUppercase, name: "to_uppercase", interactive: false, description: "Converts all ascii text in the range between the cursor and the mark to uppercase." },
-    Entry { id: Command.ToggleHighlightEnclosingScopes, name: "toggle_highlight_enclosing_scopes", interactive: false, description: "In code files scopes surrounding the cursor are highlighted with distinguishing colors." },
-    Entry { id: Command.ToggleHighlightLineAtCursor, name: "toggle_highlight_line_at_cursor", interactive: false, description: "Toggles the line highlight at the cursor." },
-    Entry { id: Command.ToggleLineNumbers, name: "toggle_line_numbers", interactive: false, description: "Toggles the left margin line numbers." },
-    Entry { id: Command.ToggleLineWrap, name: "toggle_line_wrap", interactive: false, description: "Toggles the line wrap setting on this buffer." },
-    Entry { id: Command.ToggleParenMatchingHelper, name: "toggle_paren_matching_helper", interactive: false, description: "In code files matching parentheses pairs are colored with distinguishing colors." },
-    Entry { id: Command.ToggleShowWhitespace, name: "toggle_show_whitespace", interactive: false, description: "Toggles the current buffer's whitespace visibility status." },
-    Entry { id: Command.ToggleVirtualWhitespace, name: "toggle_virtual_whitespace", interactive: false, description: "Toggles virtual whitespace for all files." },
     Entry { id: Command.UncommentLine, name: "uncomment_line", interactive: false, description: "If present, delete '//' at the beginning of the line after leading whitespace." },
     Entry { id: Command.Undo, name: "undo", interactive: false, description: "Advances backwards through the undo history of the current buffer." },
     Entry { id: Command.UndoAllBuffers, name: "undo_all_buffers", interactive: false, description: "Advances backward through the undo history in the buffer containing the most recent regular edit." },

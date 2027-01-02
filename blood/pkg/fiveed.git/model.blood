@@ -417,15 +417,6 @@ pub fn check_ref(reference: str) -> str fails { fiveed.git.process.GitError } {
     reference.clone()
 }
 
-/// Refuse empty, leading `-`, or NUL reference names.
-priv fn clean_ref(reference: str) -> Option<str> {
-    if reference.is_empty() || reference.starts_with("-") || reference.contains("\x00") {
-        Option.None
-    } else {
-        Option.Some(reference.clone())
-    }
-}
-
 /// End of the line at `at`, including its `\n` when present (Rust
 /// `split_inclusive`).
 pub fn line_end(d: [u8], at: u64) -> u64 {
@@ -504,18 +495,17 @@ priv fn changes(status: [u8]) -> (str, Vec<Row>) fails { StatusError } {
         } else {
             pos = next
         }
-        let raw_label: str = match original.clone() {
-            .Some(old) => {
-                let raw: str = ""
-                std.text.push_scalar(mut raw, Stage.code(Status.index(st)).to_u32())
-                std.text.push_scalar(mut raw, Stage.code(Status.worktree(st)).to_u32())
-                std.text.push(mut raw, " ")
-                std.text.push(mut raw, old)
-                std.text.push(mut raw, " -> ")
-                std.text.push(mut raw, path)
-                raw
-            },
-            .None => std.text.from_utf8_lossy(line),
+        let raw_label: str = if original is .Some(old) {
+            let raw: str = ""
+            std.text.push_scalar(mut raw, Stage.code(Status.index(st)).to_u32())
+            std.text.push_scalar(mut raw, Stage.code(Status.worktree(st)).to_u32())
+            std.text.push(mut raw, " ")
+            std.text.push(mut raw, old)
+            std.text.push(mut raw, " -> ")
+            std.text.push(mut raw, path)
+            raw
+        } else {
+            std.text.from_utf8_lossy(line)
         }
         files.push(Row {
             label: display_label(raw_label),

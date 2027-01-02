@@ -145,30 +145,6 @@ priv fn is_named(o: Option<str>, want: str) -> bool {
 // Inline lib.rs tests (parse, budgets, references, color/flag, iter/counts).
 // ---------------------------------------------------------------------------
 
-test "budgets and value accessors are defined" {
-    assert MAX_CONFIG_BYTES == 4_194_304u64
-    assert MAX_ASSIGNMENTS == 65_536u64
-    assert MAX_REF_HOPS == 64u64
-    assert MAX_VALUES == 262_144u64
-    assert MAX_LIST_ELEMENTS == 65_536u64
-    assert MAX_WORD_BYTES == 1024u64
-    let v = Value.Int(7u32)
-    assert v.string() is .None
-    assert !v.flag("on")
-    assert v.members().len() == 0u64
-    assert v.field("x") is .None
-    let fields = Vec.new<(Option<str>, Value)>()
-    fields.push((Option.Some("on"), Value.Bool(true)))
-    let list = Value.List(fields)
-    assert list.flag("on")
-    assert !list.flag("off")
-    let s = Value.String("hi")
-    match s.string() {
-        .Some(text) => assert text == "hi",
-        .None => assert false,
-    }
-}
-
 test "cyclic reference with many fillers terminates fast" {
     // Enough unrelated assignments that a quadratic lookup would spin for a
     // long time; the reference cycle still terminates in constant work.

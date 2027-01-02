@@ -63,6 +63,12 @@ pub struct GitPanelState {
     pub filter: str,
     pub snapshot: Option<fiveed.git.model.Snapshot>,
     pub preview: Option<fiveed.git.model.Preview>,
+    /// The row item `preview`/`preview_lines` (or the in-flight preview read)
+    /// belong to; cleared whenever the selection changes.
+    pub preview_item: Option<fiveed.git.model.Item>,
+    /// The selection changed and `drain_pending` still has to read the
+    /// selected row's preview.
+    pub preview_pending: bool,
     pub preview_staged: bool,
     pub preview_lines: Vec<str>,
     pub error: str,
@@ -124,6 +130,8 @@ pub fn GitPanelState.new() -> GitPanelState {
         filter: "".clone(),
         snapshot: Option.None,
         preview: Option.None,
+        preview_item: Option.None,
+        preview_pending: false,
         preview_staged: false,
         preview_lines: Vec.new<str>(),
         error: "".clone(),
@@ -160,6 +168,8 @@ pub fn GitPanelState.open_panel(mut s: GitPanelState) {
     s.error = "".clone()
     s.snapshot = Option.None
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.scroll = 0u64
 }
@@ -169,6 +179,8 @@ pub fn GitPanelState.close(mut s: GitPanelState) {
     s.open = false
     s.snapshot = Option.None
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.error = "".clone()
     s.loading = false
@@ -206,6 +218,8 @@ pub fn GitPanelState.request_refresh(mut s: GitPanelState) {
     s.loading = true
     s.error = "".clone()
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.scroll = 0u64
     s.stage_open = false
@@ -245,17 +259,14 @@ priv fn keeps(label: str, filter: str) -> bool {
 /// Rows of the active box after the box filter.
 pub fn GitPanelState.rows(s: GitPanelState) -> Vec<fiveed.git.model.Row> {
     let out: Vec<fiveed.git.model.Row> = Vec.new()
-    match s.snapshot {
-        .Some(snap) => {
-            let all: [fiveed.git.model.Row] = fiveed.git.model.Lists.get(snap.lists.clone(), s.list_kind())
-            for i in 0..all.len() {
-                let row = all[i]
-                if keeps(row.label, s.filter) {
-                    out.push(row.clone())
-                }
+    if s.snapshot is .Some(snap) {
+        let all: [fiveed.git.model.Row] = fiveed.git.model.Lists.get(snap.lists.clone(), s.list_kind())
+        for i in 0..all.len() {
+            let row = all[i]
+            if keeps(row.label, s.filter) {
+                out.push(row.clone())
             }
         }
-        .None => (),
     }
     out
 }
@@ -297,6 +308,10 @@ pub fn GitPanelState.set_snapshot(mut s: GitPanelState, move snapshot: fiveed.gi
     s.error = "".clone()
     s.loading = false
     s.scroll = 0u64
+    s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_lines.clear()
+    s.stage_open = false
     clamp_cursor(mut s)
 }
 
@@ -306,6 +321,8 @@ pub fn GitPanelState.set_error(mut s: GitPanelState, message: str) {
     s.snapshot = Option.None
     s.loading = false
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.stage_open = false
 }
@@ -327,6 +344,7 @@ pub fn GitPanelState.set_filter(mut s: GitPanelState, text: str) {
     s.filter = fiveed.app.state.safe_text(text)
     s.scroll = 0u64
     s.preview = Option.None
+    s.preview_item = Option.None
     s.preview_lines.clear()
     s.stage_open = false
     clamp_cursor(mut s)
@@ -337,6 +355,7 @@ pub fn GitPanelState.set_box(mut s: GitPanelState, box: GitBox) {
     s.active = box
     s.scroll = 0u64
     s.preview = Option.None
+    s.preview_item = Option.None
     s.preview_lines.clear()
     s.stage_open = false
     s.menu_open = false
@@ -362,6 +381,7 @@ pub fn GitPanelState.move_cursor(mut s: GitPanelState, delta: i64) {
     }
     s.scroll = 0u64
     s.preview = Option.None
+    s.preview_item = Option.None
     s.preview_lines.clear()
     s.stage_open = false
 }
@@ -419,9 +439,61 @@ pub fn GitPanelState.preview_rows(s: GitPanelState) -> Vec<str> {
     if s.preview_lines.len() > 0u64 {
         return s.preview_lines.clone()
     }
-    match s.preview {
-        .Some(p) => preview_text(p, s.preview_staged),
-        .None => Vec.new<str>(),
+    if s.preview is .Some(p) {
+        preview_text(p, s.preview_staged)
+    } else {
+        Vec.new<str>()
+    }
+}
+
+/// Store the preview of the selected row and its diff lines.
+pub fn GitPanelState.set_preview(mut s: GitPanelState, preview: fiveed.git.model.Preview) {
+    s.preview_lines = preview_text(preview.clone(), s.preview_staged)
+    s.preview = Option.Some(preview.clone())
+    s.scroll = 0u64
+}
+
+/// Show the staged side (`true`) or the unstaged side (`false`) of the preview.
+pub fn GitPanelState.set_preview_staged(mut s: GitPanelState, staged: bool) {
+    s.preview_staged = staged
+    if s.preview is .Some(p) {
+        s.preview_lines = preview_text(p.clone(), staged)
+    }
+    s.scroll = 0u64
+}
+
+/// The item under the active box's cursor, if any.
+pub fn GitPanelState.selected_item(s: GitPanelState) -> Option<fiveed.git.model.Item> {
+    if s.selected() is .Some(row) {
+        Option.Some(row.item.clone())
+    } else {
+        Option.None
+    }
+}
+
+/// Note that the selection changed and the selected row's preview has to be
+/// read: `drain_pending` submits the `GitPreview` job on the next
+/// `handle_msg` pass. Does nothing when the panel is closed, has no
+/// snapshot, or the preview of the selected item is already loaded or being
+/// read.
+pub fn request_preview(mut s: fiveed.app.state.State) {
+    if preview_wanted(s) {
+        s.git.preview_pending = true
+    }
+}
+
+/// Whether the selected row's preview still has to be read: the panel is
+/// open with a snapshot, a row is selected, and no preview is loaded or in
+/// flight for that item.
+pub fn preview_wanted(s: fiveed.app.state.State) -> bool {
+    if !s.git.open || s.git.snapshot is .None {
+        return false
+    }
+    let .Some(item) = s.git.selected_item() else { return false }
+    if s.git.preview_item is .Some(current) {
+        !std.Eq.eq(current, item)
+    } else {
+        true
     }
 }
 
@@ -448,6 +520,7 @@ pub fn GitPanelState.scroll_preview(mut s: GitPanelState, delta: i64) {
 pub fn GitPanelState.show_help(mut s: GitPanelState) {
     s.preview_lines.clear()
     s.preview = Option.None
+    s.preview_item = Option.None
     s.scroll = 0u64
     for line in std.text.lines(HELP_LINES) {
         s.preview_lines.push(line.clone())
@@ -566,11 +639,8 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
 
 priv fn close_panel(mut s: fiveed.app.state.State) {
     fiveed.app.git_panel.GitPanelState.close(mut s.git)
-    match s.overlay {
-        .Some(.Git) => {
-            s.overlay = Option.None
-        }
-        _ => (),
+    if s.overlay is .Some(.Git) {
+        s.overlay = Option.None
     }
     match s.focus {
         .Git => {
@@ -588,6 +658,7 @@ priv fn switch_box(mut s: fiveed.app.state.State, delta: i64) {
         (i + 4i64) % 5i64
     }
     s.git.set_box(fiveed.app.git_panel.GitBox.from_index(next.to_u64()))
+    request_preview(mut s)
 }
 
 priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
@@ -599,8 +670,10 @@ priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
             s.git.file_list = next.to_u64()
             s.git.scroll = 0u64
             s.git.preview = Option.None
+            s.git.preview_item = Option.None
             s.git.preview_lines.clear()
             s.git.move_cursor(0i64)
+            request_preview(mut s)
         }
         .Branches => {
             let count = 4i64
@@ -609,8 +682,10 @@ priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
             s.git.branch_list = next.to_u64()
             s.git.scroll = 0u64
             s.git.preview = Option.None
+            s.git.preview_item = Option.None
             s.git.preview_lines.clear()
             s.git.move_cursor(0i64)
+            request_preview(mut s)
         }
         _ => switch_box(mut s, delta),
     }
@@ -731,85 +806,70 @@ priv fn commit_shown(c: fiveed.git.history.Commit) -> str {
 
 /// The commit under the Commits cursor and its index in the history list.
 priv fn selected_commit(s: fiveed.app.state.State) -> Option<(fiveed.git.history.Commit, u64)> {
-    let hash: str = match s.git.selected() {
-        .Some(row) => match row.item {
-            .Commit { id } => id,
-            _ => return Option.None,
-        },
-        .None => return Option.None,
+    let .Some(row) = s.git.selected() else { return Option.None }
+    let hash: str = match row.item {
+        .Commit { id } => id,
+        _ => return Option.None,
     }
-    match s.git.snapshot {
-        .Some(snap) => match fiveed.git.history.Info.find(snap.history.clone(), hash.clone()) {
-            .Some(index) => {
-                let commits = snap.history.commits
-                if index < commits.len() {
-                    Option.Some((commits[index].clone(), index))
-                } else {
-                    Option.None
-                }
-            }
-            .None => Option.None,
-        },
-        .None => Option.None,
+    if s.git.snapshot is .Some(snap) {
+        let .Some(index) = fiveed.git.history.Info.find(snap.history.clone(), hash.clone()) else {
+            return Option.None
+        }
+        let commits = snap.history.commits
+        if index < commits.len() {
+            return Option.Some((commits[index].clone(), index))
+        }
     }
+    Option.None
 }
 
 /// The shown label of the commit with `hash`, falling back to the hash.
 priv fn commit_label(s: fiveed.app.state.State, hash: str) -> str {
-    match s.git.snapshot {
-        .Some(snap) => match fiveed.git.history.Info.find(snap.history.clone(), hash.clone()) {
-            .Some(i) => {
-                let commits = snap.history.commits
-                if i < commits.len() {
-                    commit_shown(commits[i].clone())
-                } else {
-                    hash
-                }
+    if s.git.snapshot is .Some(snap) {
+        if fiveed.git.history.Info.find(snap.history.clone(), hash.clone()) is .Some(i) {
+            let commits = snap.history.commits
+            if i < commits.len() {
+                return commit_shown(commits[i].clone())
             }
-            .None => hash,
-        },
-        .None => hash,
+        }
     }
+    hash.clone()
 }
 
 /// Whether the Files list has a staged change (`F` commits it as `fixup!`).
 priv fn has_staged(s: fiveed.app.state.State) -> bool {
-    match s.git.snapshot {
-        .Some(snap) => {
-            let rows = snap.lists.get(fiveed.git.model.ListKind.Files)
-            for i in 0..rows.len() {
-                match rows[i].item {
-                    .File { change } => if change.fully_staged() {
-                        return true
-                    },
-                    _ => (),
-                }
+    if s.git.snapshot is .Some(snap) {
+        let rows = snap.lists.get(fiveed.git.model.ListKind.Files)
+        for i in 0..rows.len() {
+            match rows[i].item {
+                .File { change } => if change.fully_staged() {
+                    return true
+                },
+                _ => (),
             }
-            false
         }
-        .None => false,
     }
+    false
 }
 
 /// Refuse a rebase when a merge commit is among the commits it would rewrite:
 /// a rebase flattens merges.
 priv fn guard_no_merge(mut s: fiveed.app.state.State, index: u64) -> bool {
-    match s.git.snapshot {
-        .Some(snap) => {
-            let commits = snap.history.commits
-            let n = if index + 1u64 < commits.len() { index + 1u64 } else { commits.len() }
-            for i in 0..n {
-                if commits[i].parents > 1u64 {
-                    log(
-                        mut s,
-                        "There is a merge commit in the way: a rebase would flatten it. Use the shell for this",
-                    )
-                    return false
-                }
+    if s.git.snapshot is .Some(snap) {
+        let commits = snap.history.commits
+        let n = if index + 1u64 < commits.len() { index + 1u64 } else { commits.len() }
+        for i in 0..n {
+            if commits[i].parents > 1u64 {
+                log(
+                    mut s,
+                    "There is a merge commit in the way: a rebase would flatten it. Use the shell for this",
+                )
+                return false
             }
-            true
         }
-        .None => false,
+        true
+    } else {
+        false
     }
 }
 
@@ -828,10 +888,7 @@ priv fn move_commit(mut s: fiveed.app.state.State, newer: bool) {
     if refuses_filter(mut s) {
         return
     }
-    let picked = match selected_commit(s) {
-        .Some(p) => p,
-        .None => return,
-    }
+    let .Some(picked) = selected_commit(s) else { return }
     let commit = picked.0
     let index = picked.1
     let count = s.git.rows().len()
@@ -865,51 +922,44 @@ priv fn move_commit(mut s: fiveed.app.state.State, newer: bool) {
 
 /// `g`: ask which reset mode; `s` soft, `m` mixed, `h` hard (asks again).
 priv fn ask_reset(mut s: fiveed.app.state.State) {
-    match selected_commit(s) {
-        .Some(picked) => {
-            let commit = picked.0
-            s.git.reset_commit = Option.Some(commit.hash.clone())
-            log(
-                mut s,
-                "Reset the current branch to:  ${commit_shown(commit)}\nReset to: s soft, m mixed, h hard",
-            )
-        }
-        .None => (),
-    }
+    let .Some(picked) = selected_commit(s) else { return }
+    let commit = picked.0
+    s.git.reset_commit = Option.Some(commit.hash.clone())
+    log(
+        mut s,
+        "Reset the current branch to:  ${commit_shown(commit)}\nReset to: s soft, m mixed, h hard",
+    )
 }
 
 /// `z`: undo the last move of the branch through the reflog.
 priv fn ask_undo(mut s: fiveed.app.state.State) {
-    let subject_opt: Option<str> = match s.git.snapshot {
-        .Some(snap) => snap.history.reflog.clone(),
-        .None => Option.None,
+    let subject_opt: Option<str> = if s.git.snapshot is .Some(snap) {
+        snap.history.reflog.clone()
+    } else {
+        Option.None
     }
-    match subject_opt {
-        .None => log(mut s, "Nothing to undo: the reflog is empty"),
-        .Some(subject) => {
-            let how: str = match fiveed.git.history.undo_plan(subject.clone()) {
-                .Checkout { target: _ } => "back to the branch it left".clone(),
-                .Soft => "the changes stay staged".clone(),
-                .Keep => "git reset --keep".clone(),
-            }
-            let shown = clean_limited(subject.clone(), 1024u64)
-            ask_confirm(
-                mut s,
-                "Undo the last move of the branch (${how})?  ${shown}",
-                fiveed.git.model.Action.History {
-                    edit: fiveed.git.history.Edit.Undo { subject },
-                },
-            )
-        }
+    let .Some(subject) = subject_opt else {
+        log(mut s, "Nothing to undo: the reflog is empty")
+        return
     }
+    let how: str = match fiveed.git.history.undo_plan(subject.clone()) {
+        .Checkout { target: _ } => "back to the branch it left".clone(),
+        .Soft => "the changes stay staged".clone(),
+        .Keep => "git reset --keep".clone(),
+    }
+    let shown = clean_limited(subject.clone(), 1024u64)
+    ask_confirm(
+        mut s,
+        "Undo the last move of the branch (${how})?  ${shown}",
+        fiveed.git.model.Action.History {
+            edit: fiveed.git.history.Edit.Undo { subject },
+        },
+    )
 }
 
 /// `C`: mark or unmark the selected commit for cherry-pick (`V`).
 priv fn mark_commit(mut s: fiveed.app.state.State) {
-    let picked = match selected_commit(s) {
-        .Some(p) => p,
-        .None => return,
-    }
+    let .Some(picked) = selected_commit(s) else { return }
     let hash = picked.0.hash
     let at: Option<u64> = Option.None
     for i in 0..s.git.marked.len() {
@@ -917,11 +967,10 @@ priv fn mark_commit(mut s: fiveed.app.state.State) {
             at = Option.Some(i)
         }
     }
-    match at {
-        .Some(i) => {
-            let _ = try s.git.marked.remove(i)
-        }
-        .None => s.git.marked.push(hash),
+    if at is .Some(i) {
+        let _ = try s.git.marked.remove(i)
+    } else {
+        s.git.marked.push(hash)
     }
     let n = s.git.marked.len()
     let plural = if n == 1u64 { "" } else { "s" }
@@ -938,12 +987,11 @@ priv fn paste_commits(mut s: fiveed.app.state.State) {
         log(mut s, "No commit is marked. Mark commits with C")
         return
     }
-    let info = match s.git.snapshot {
-        .Some(snap) => snap.history.clone(),
-        .None => {
-            log(mut s, "No commit is marked. Mark commits with C")
-            return
-        }
+    let info = if s.git.snapshot is .Some(snap) {
+        snap.history.clone()
+    } else {
+        log(mut s, "No commit is marked. Mark commits with C")
+        return
     }
     let order: Vec<str> = Vec.new<str>()
     for i in 0..s.git.marked.len() {
@@ -978,10 +1026,7 @@ priv fn paste_commits(mut s: fiveed.app.state.State) {
 
 /// `r`: load the commit message, then open the reword prompt.
 priv fn ask_reword(mut s: fiveed.app.state.State) {
-    let picked = match selected_commit(s) {
-        .Some(p) => p,
-        .None => return,
-    }
+    let .Some(picked) = selected_commit(s) else { return }
     if !guard_no_merge(mut s, picked.1) {
         return
     }
@@ -990,23 +1035,21 @@ priv fn ask_reword(mut s: fiveed.app.state.State) {
 }
 
 priv fn split_message(message: str) -> (str, str) {
-    match std.text.find_sub_in(message, 0u64, message.len(), "\n") {
-        .Some(at) => {
-            let summary = message[0u64..at].clone()
-            let rest = message[at + 1u64..].clone()
-            let i: u64 = 0u64
-            while i < rest.len() {
-                let b = rest.byte(i)
-                if b == 10u8 || b == 13u8 {
-                    i = i + 1u64
-                } else {
-                    break
-                }
-            }
-            (summary, rest[i..].clone())
-        }
-        .None => (message.clone(), "".clone()),
+    let .Some(at) = std.text.find_sub_in(message, 0u64, message.len(), "\n") else {
+        return (message.clone(), "".clone())
     }
+    let summary = message[0u64..at].clone()
+    let rest = message[at + 1u64..].clone()
+    let i: u64 = 0u64
+    while i < rest.len() {
+        let b = rest.byte(i)
+        if b == 10u8 || b == 13u8 {
+            i = i + 1u64
+        } else {
+            break
+        }
+    }
+    (summary, rest[i..].clone())
 }
 
 priv fn combine_message(summary: str, description: str) -> str {
@@ -1047,6 +1090,7 @@ pub fn submit_prompt(mut s: fiveed.app.state.State) -> bool {
             fiveed.app.prompt.PromptState.close(mut s.prompt)
             s.git.set_filter(text)
             s.focus = fiveed.app.state.Focus.Git
+            request_preview(mut s)
             true
         }
         .GitReword => {
@@ -1126,17 +1170,12 @@ pub fn submit_prompt(mut s: fiveed.app.state.State) -> bool {
             true
         }
         .Confirm => {
-            let action_opt = s.git.confirm.clone()
-            match action_opt {
-                .Some(action) => {
-                    s.git.confirm = Option.None
-                    fiveed.app.prompt.PromptState.close(mut s.prompt)
-                    s.focus = fiveed.app.state.Focus.Git
-                    queue(mut s, action)
-                    true
-                }
-                .None => false,
-            }
+            let .Some(action) = s.git.confirm.clone() else { return false }
+            s.git.confirm = Option.None
+            fiveed.app.prompt.PromptState.close(mut s.prompt)
+            s.focus = fiveed.app.state.Focus.Git
+            queue(mut s, action)
+            true
         }
         _ => false,
     }
@@ -1399,29 +1438,25 @@ priv fn stage_step(mut s: fiveed.app.state.State, delta: i64, hunk: bool) {
 }
 
 priv fn show_stage_side(mut s: fiveed.app.state.State, staged: bool) {
-    match scan_stage(match s.git.preview {
-        .Some(p) => p.clone(),
-        .None => fiveed.git.model.Preview {
+    let preview = if s.git.preview is .Some(p) {
+        p.clone()
+    } else {
+        fiveed.git.model.Preview {
             work: std.bytes.Bytes.new(),
             staged: std.bytes.Bytes.new(),
-        },
-    }, staged) {
-        .Some(scan) => {
-            s.git.stage_staged = staged
-            s.git.stage_hunks = scan.0.clone()
-            s.git.stage_changes = scan.1.clone()
-            s.git.stage_line = scan.1[0u64]
-            s.git.stage_anchor = Option.None
-            s.git.stage_whole = false
-            match s.git.preview {
-                .Some(p) => {
-                    s.git.preview_lines = stage_side_text(p.clone(), staged)
-                }
-                .None => (),
-            }
-            s.git.scroll = 0u64
         }
-        .None => (),
+    }
+    if scan_stage(preview, staged) is .Some(scan) {
+        s.git.stage_staged = staged
+        s.git.stage_hunks = scan.0.clone()
+        s.git.stage_changes = scan.1.clone()
+        s.git.stage_line = scan.1[0u64]
+        s.git.stage_anchor = Option.None
+        s.git.stage_whole = false
+        if s.git.preview is .Some(p) {
+            s.git.preview_lines = stage_side_text(p.clone(), staged)
+        }
+        s.git.scroll = 0u64
     }
 }
 
@@ -1434,38 +1469,29 @@ priv fn open_stage_for_file(mut s: fiveed.app.state.State, change: fiveed.git.mo
         log(mut s, "A new file has no hunks. Stage the whole file with space")
         return
     }
-    let preview = match s.git.preview {
-        .Some(p) => p.clone(),
-        .None => {
-            log(mut s, "No diff to stage")
-            return
-        }
+    let .Some(preview) = s.git.preview.clone() else {
+        log(mut s, "No diff to stage")
+        return
     }
-    match scan_stage(preview.clone(), false) {
-        .Some(_) => {
-            s.git.stage_open = true
-            show_stage_side(mut s, false)
-        }
-        .None => match scan_stage(preview.clone(), true) {
-            .Some(_) => {
-                s.git.stage_open = true
-                show_stage_side(mut s, true)
-            }
-            .None => log(mut s, "No changes to stage"),
-        },
+    if scan_stage(preview.clone(), false) is .Some(_) {
+        s.git.set_preview_staged(false)
+        s.git.stage_open = true
+        show_stage_side(mut s, false)
+    } else if scan_stage(preview.clone(), true) is .Some(_) {
+        s.git.set_preview_staged(true)
+        s.git.stage_open = true
+        show_stage_side(mut s, true)
+    } else {
+        log(mut s, "No changes to stage")
     }
 }
 
 priv fn close_stage(mut s: fiveed.app.state.State) {
     s.git.stage_open = false
-    s.git.preview_staged = false
-    match s.git.preview {
-        .Some(p) => {
-            s.git.preview_lines = preview_text(p.clone(), false)
-        }
-        .None => s.git.preview_lines.clear(),
+    if s.git.preview is .None {
+        s.git.preview_lines.clear()
     }
-    s.git.scroll = 0u64
+    s.git.set_preview_staged(false)
 }
 
 priv fn stage_key(mut s: fiveed.app.state.State, code: u32, shift: bool) {
@@ -1475,16 +1501,14 @@ priv fn stage_key(mut s: fiveed.app.state.State, code: u32, shift: bool) {
     }
     if code == terminal.KEY_TAB {
         let other = !s.git.stage_staged
-        let preview = match s.git.preview {
-            .Some(p) => p.clone(),
-            .None => {
-                log(mut s, "No changes on the other side")
-                return
-            }
+        let .Some(preview) = s.git.preview.clone() else {
+            log(mut s, "No changes on the other side")
+            return
         }
-        match scan_stage(preview, other) {
-            .Some(_) => show_stage_side(mut s, other),
-            .None => log(mut s, "No changes on the other side"),
+        if scan_stage(preview, other) is .Some(_) {
+            show_stage_side(mut s, other)
+        } else {
+            log(mut s, "No changes on the other side")
         }
         return
     }
@@ -1494,9 +1518,10 @@ priv fn stage_key(mut s: fiveed.app.state.State, code: u32, shift: bool) {
         return
     }
     if code == 'v' && !shift && !s.git.stage_whole {
-        match s.git.stage_anchor {
-            .Some(_) => s.git.stage_anchor = Option.None,
-            .None => s.git.stage_anchor = Option.Some(s.git.stage_line),
+        if s.git.stage_anchor is .Some(_) {
+            s.git.stage_anchor = Option.None
+        } else {
+            s.git.stage_anchor = Option.Some(s.git.stage_line)
         }
         return
     }
@@ -1509,51 +1534,49 @@ priv fn stage_key(mut s: fiveed.app.state.State, code: u32, shift: bool) {
         return
     }
     if code == 32u32 {
-        let preview = match s.git.preview {
-            .Some(p) => p.clone(),
-            .None => {
-                log(mut s, "Use Space in the file list to stage a whole file")
-                return
-            }
+        let .Some(preview) = s.git.preview.clone() else {
+            log(mut s, "Use Space in the file list to stage a whole file")
+            return
         }
         let action_opt: Option<fiveed.git.model.Action> = if s.git.stage_whole {
             fiveed.git.model.Preview.hunk(preview, s.git.stage_staged, stage_index(s))
         } else {
-            let a = match s.git.stage_anchor {
-                .Some(x) => x,
-                .None => s.git.stage_line,
-            }
+            let a = s.git.stage_anchor ?? s.git.stage_line
             let b = s.git.stage_line
             let first = if a < b { a } else { b }
             let last = if a < b { b } else { a }
             fiveed.git.lines.Preview.lines(preview, s.git.stage_staged, first, last)
         }
-        match action_opt {
-            .Some(action) => queue(mut s, action),
-            .None => log(mut s, "Use Space in the file list to stage a whole file"),
+        let .Some(action) = action_opt else {
+            log(mut s, "Use Space in the file list to stage a whole file")
+            return
         }
+        queue(mut s, action)
         return
     }
 }
 
 priv fn selected_item(s: fiveed.app.state.State) -> Option<fiveed.git.model.Item> {
-    match s.git.selected() {
-        .Some(row) => Option.Some(row.item.clone()),
-        .None => Option.None,
+    if s.git.selected() is .Some(row) {
+        Option.Some(row.item.clone())
+    } else {
+        Option.None
     }
 }
 
 priv fn selected_file(s: fiveed.app.state.State) -> Option<fiveed.git.model.Change> {
-    match selected_item(s) {
-        .Some(.File { change }) => Option.Some(change),
-        _ => Option.None,
+    if selected_item(s) is .Some(.File { change }) {
+        Option.Some(change.clone())
+    } else {
+        Option.None
     }
 }
 
 priv fn selected_label(s: fiveed.app.state.State) -> str {
-    match s.git.selected() {
-        .Some(row) => row.label.clone(),
-        .None => "".clone(),
+    if s.git.selected() is .Some(row) {
+        row.label.clone()
+    } else {
+        "".clone()
     }
 }
 
@@ -1613,24 +1636,18 @@ priv fn ask_worktree(mut s: fiveed.app.state.State) {
 
 /// Current branch name of the snapshot, if any.
 priv fn current_branch(s: fiveed.app.state.State) -> Option<str> {
-    match s.git.snapshot {
-        .Some(snap) => snap.refs.branch.clone(),
-        .None => Option.None,
+    if s.git.snapshot is .Some(snap) {
+        snap.refs.branch.clone()
+    } else {
+        Option.None
     }
 }
 
 priv fn ask_merge(mut s: fiveed.app.state.State, name: str, rebase: bool) {
-    let snap_opt = s.git.snapshot.clone()
-    let snap = match snap_opt {
-        .Some(x) => x,
-        .None => return,
-    }
-    let head = match snap.refs.branch.clone() {
-        .Some(h) => h,
-        .None => {
-            log(mut s, "Check out a branch first")
-            return
-        }
+    let .Some(snap) = s.git.snapshot.clone() else { return }
+    let .Some(head) = snap.refs.branch.clone() else {
+        log(mut s, "Check out a branch first")
+        return
     }
     if snap.unborn {
         log(mut s, "Check out a branch first")
@@ -1666,19 +1683,13 @@ priv fn ask_merge(mut s: fiveed.app.state.State, name: str, rebase: bool) {
 }
 
 priv fn push_current(mut s: fiveed.app.state.State) {
-    let snap = match s.git.snapshot.clone() {
-        .Some(x) => x,
-        .None => {
-            log(mut s, "The repository has not been read yet")
-            return
-        }
+    let .Some(snap) = s.git.snapshot.clone() else {
+        log(mut s, "The repository has not been read yet")
+        return
     }
-    let branch = match snap.refs.branch.clone() {
-        .Some(b) => b,
-        .None => {
-            log(mut s, "Check out a branch to push")
-            return
-        }
+    let .Some(branch) = snap.refs.branch.clone() else {
+        log(mut s, "Check out a branch to push")
+        return
     }
     if snap.refs.upstream is .Some(_) {
         ask_confirm(
@@ -1688,20 +1699,19 @@ priv fn push_current(mut s: fiveed.app.state.State) {
         )
         return
     }
-    match fiveed.git.refs.Info.push_remote(snap.refs.clone()) {
-        .Some(remote) => {
-            let b = clean_limited(branch.clone(), 1024u64)
-            let r = clean_limited(remote.clone(), 1024u64)
-            ask_confirm(
-                mut s,
-                "Push ${b} to ${r} and use it as the upstream?",
-                fiveed.git.model.Action.Refs {
-                    action: fiveed.git.refs.RefAction.PushNew { remote, branch },
-                },
-            )
-        }
-        .None => log(mut s, "There is no remote to push to"),
+    let .Some(remote) = fiveed.git.refs.Info.push_remote(snap.refs.clone()) else {
+        log(mut s, "There is no remote to push to")
+        return
     }
+    let b = clean_limited(branch.clone(), 1024u64)
+    let r = clean_limited(remote.clone(), 1024u64)
+    ask_confirm(
+        mut s,
+        "Push ${b} to ${r} and use it as the upstream?",
+        fiveed.git.model.Action.Refs {
+            action: fiveed.git.refs.RefAction.PushNew { remote, branch },
+        },
+    )
 }
 
 priv fn files_key(mut s: fiveed.app.state.State, code: u32, shift: bool) -> bool {
@@ -1709,85 +1719,78 @@ priv fn files_key(mut s: fiveed.app.state.State, code: u32, shift: bool) -> bool
         return false
     }
     if s.git.file_list == 1u64 {
-        match selected_item(s) {
-            .Some(.Submodule { path }) => {
-                let path = path.clone()
-                if code == 32u32 || code == terminal.KEY_ENTER {
-                    let uninit = match s.git.snapshot {
-                        .Some(snap) => {
-                            let hit = false
-                            for i in 0..snap.refs.uninitialized.len() {
-                                if snap.refs.uninitialized[i] == path {
-                                    hit = true
-                                }
-                            }
-                            hit
+        if selected_item(s) is .Some(.Submodule { path }) {
+            let path = path.clone()
+            if code == 32u32 || code == terminal.KEY_ENTER {
+                let uninit = if s.git.snapshot is .Some(snap) {
+                    let hit = false
+                    for i in 0..snap.refs.uninitialized.len() {
+                        if snap.refs.uninitialized[i] == path {
+                            hit = true
                         }
-                        .None => false,
                     }
-                    if uninit {
-                        log(mut s, "Not initialized. Press u to fetch and check it out")
-                    } else {
-                        log(mut s, "Submodules open in their own repository; use the shell")
-                    }
-                    return true
+                    hit
+                } else {
+                    false
                 }
-                if code == 'u' && !shift {
-                    queue(
-                        mut s,
-                        fiveed.git.model.Action.Refs {
-                            action: fiveed.git.refs.RefAction.UpdateSubmodule { path },
-                        },
-                    )
-                    return true
+                if uninit {
+                    log(mut s, "Not initialized. Press u to fetch and check it out")
+                } else {
+                    log(mut s, "Submodules open in their own repository; use the shell")
                 }
+                return true
             }
-            _ => (),
+            if code == 'u' && !shift {
+                queue(
+                    mut s,
+                    fiveed.git.model.Action.Refs {
+                        action: fiveed.git.refs.RefAction.UpdateSubmodule { path },
+                    },
+                )
+                return true
+            }
         }
         return false
     }
-    match selected_item(s) {
-        .Some(.File { change }) => {
-            let change = change.clone()
-            if code == 32u32 {
-                queue(mut s, fiveed.git.model.Action.Toggle { change })
-                return true
-            }
-            if code == terminal.KEY_ENTER {
-                open_stage_for_file(mut s, change)
-                return true
-            }
-            if code == 'd' && !shift {
-                let shown = clean_limited(change.path.clone(), 1024u64)
-                let question = if change.status is .Untracked {
-                    "Delete the new file ${shown}? It cannot be undone."
-                } else {
-                    "Discard all changes to ${shown}? It cannot be undone."
-                }
-                ask_confirm(
-                    mut s,
-                    question,
-                    fiveed.git.model.Action.Op {
-                        action: fiveed.git.ops.OpAction.Discard { change },
-                    },
-                )
-                return true
-            }
-            if code == 'i' && !shift {
-                queue(
-                    mut s,
-                    fiveed.git.model.Action.Op {
-                        action: fiveed.git.ops.OpAction.Ignore { change },
-                    },
-                )
-                return true
-            }
-            if code == 'e' && !shift {
-                log(mut s, "Open the file in the editor from the file list")
-                return true
-            }
+    if selected_item(s) is .Some(.File { change }) {
+        let change = change.clone()
+        if code == 32u32 {
+            queue(mut s, fiveed.git.model.Action.Toggle { change })
+            return true
         }
-        _ => (),
+        if code == terminal.KEY_ENTER {
+            open_stage_for_file(mut s, change)
+            return true
+        }
+        if code == 'd' && !shift {
+            let shown = clean_limited(change.path.clone(), 1024u64)
+            let question = if change.status is .Untracked {
+                "Delete the new file ${shown}? It cannot be undone."
+            } else {
+                "Discard all changes to ${shown}? It cannot be undone."
+            }
+            ask_confirm(
+                mut s,
+                question,
+                fiveed.git.model.Action.Op {
+                    action: fiveed.git.ops.OpAction.Discard { change },
+                },
+            )
+            return true
+        }
+        if code == 'i' && !shift {
+            queue(
+                mut s,
+                fiveed.git.model.Action.Op {
+                    action: fiveed.git.ops.OpAction.Ignore { change },
+                },
+            )
+            return true
+        }
+        if code == 'e' && !shift {
+            log(mut s, "Open the file in the editor from the file list")
+            return true
+        }
     }
     if code == 'c' && !shift {
         ask_commit(mut s)
@@ -1815,179 +1818,169 @@ priv fn branches_key(mut s: fiveed.app.state.State, code: u32, shift: bool) -> b
     let kind = s.git.list_kind()
     let item = selected_item(s)
     if kind is .Branches {
-        match item {
-            .Some(.Branch { name }) => {
-                let name = name.clone()
-                if code == 32u32 {
-                    if current_branch(s) is .Some(cur) && cur == name {
-                        log(mut s, "That branch is checked out already")
-                    } else {
-                        queue(
-                            mut s,
-                            fiveed.git.model.Action.Refs {
-                                action: fiveed.git.refs.RefAction.Switch { name },
-                            },
-                        )
-                    }
-                    return true
-                }
-                if code == 'n' && !shift {
-                    ask_new_branch(mut s, name)
-                    return true
-                }
-                if code == 'd' && !shift {
-                    if current_branch(s) is .Some(cur) && cur == name {
-                        log(
-                            mut s,
-                            "The checked out branch cannot be deleted. Check out another branch first",
-                        )
-                    } else {
-                        let label = selected_label(s)
-                        ask_confirm(
-                            mut s,
-                            "Delete branch ${label}?",
-                            fiveed.git.model.Action.Refs {
-                                action: fiveed.git.refs.RefAction.Delete { name },
-                            },
-                        )
-                    }
-                    return true
-                }
-                if code == 'M' {
-                    ask_merge(mut s, name, false)
-                    return true
-                }
-                if code == 'r' && !shift {
-                    ask_merge(mut s, name, true)
-                    return true
-                }
-            }
-            _ => (),
-        }
-    }
-    if kind is .Remotes {
-        match item {
-            .Some(.Remote { name }) => {
-                let name = name.clone()
-                if code == 32u32 {
+        if item is .Some(.Branch { name }) {
+            let name = name.clone()
+            if code == 32u32 {
+                if current_branch(s) is .Some(cur) && cur == name {
+                    log(mut s, "That branch is checked out already")
+                } else {
                     queue(
                         mut s,
                         fiveed.git.model.Action.Refs {
-                            action: fiveed.git.refs.RefAction.CheckoutRemote { name },
+                            action: fiveed.git.refs.RefAction.Switch { name },
                         },
                     )
-                    return true
                 }
-                if code == 'n' && !shift {
-                    ask_new_branch(mut s, name)
-                    return true
-                }
-                if code == 'd' && !shift {
-                    let shown = clean_limited(name.clone(), 1024u64)
-                    ask_confirm(
-                        mut s,
-                        "Delete ${shown} on the remote? It cannot be undone.",
-                        fiveed.git.model.Action.Refs {
-                            action: fiveed.git.refs.RefAction.DeleteRemote { name },
-                        },
-                    )
-                    return true
-                }
-                if code == 'M' {
-                    ask_merge(mut s, name, false)
-                    return true
-                }
-                if code == 'r' && !shift {
-                    ask_merge(mut s, name, true)
-                    return true
-                }
+                return true
             }
-            _ => (),
-        }
-    }
-    if kind is .Tags {
-        match item {
-            .Some(.Tag { name }) => {
-                let name = name.clone()
-                if code == 32u32 {
-                    queue(
+            if code == 'n' && !shift {
+                ask_new_branch(mut s, name)
+                return true
+            }
+            if code == 'd' && !shift {
+                if current_branch(s) is .Some(cur) && cur == name {
+                    log(
                         mut s,
-                        fiveed.git.model.Action.Refs {
-                            action: fiveed.git.refs.RefAction.CheckoutTag { tag: name },
-                        },
+                        "The checked out branch cannot be deleted. Check out another branch first",
                     )
-                    return true
-                }
-                if code == 'n' && !shift {
-                    ask_new_branch(mut s, name)
-                    return true
-                }
-                if code == 'd' && !shift {
+                } else {
                     let label = selected_label(s)
                     ask_confirm(
                         mut s,
-                        "Delete tag ${label}?",
+                        "Delete branch ${label}?",
                         fiveed.git.model.Action.Refs {
-                            action: fiveed.git.refs.RefAction.DeleteTag { tag: name },
+                            action: fiveed.git.refs.RefAction.Delete { name },
                         },
                     )
-                    return true
                 }
-                if code == 'm' || code == 'r' {
-                    log(mut s, "Merge or rebase onto a branch")
-                    return true
-                }
+                return true
             }
-            _ => (),
+            if code == 'M' {
+                ask_merge(mut s, name, false)
+                return true
+            }
+            if code == 'r' && !shift {
+                ask_merge(mut s, name, true)
+                return true
+            }
+        }
+    }
+    if kind is .Remotes {
+        if item is .Some(.Remote { name }) {
+            let name = name.clone()
+            if code == 32u32 {
+                queue(
+                    mut s,
+                    fiveed.git.model.Action.Refs {
+                        action: fiveed.git.refs.RefAction.CheckoutRemote { name },
+                    },
+                )
+                return true
+            }
+            if code == 'n' && !shift {
+                ask_new_branch(mut s, name)
+                return true
+            }
+            if code == 'd' && !shift {
+                let shown = clean_limited(name.clone(), 1024u64)
+                ask_confirm(
+                    mut s,
+                    "Delete ${shown} on the remote? It cannot be undone.",
+                    fiveed.git.model.Action.Refs {
+                        action: fiveed.git.refs.RefAction.DeleteRemote { name },
+                    },
+                )
+                return true
+            }
+            if code == 'M' {
+                ask_merge(mut s, name, false)
+                return true
+            }
+            if code == 'r' && !shift {
+                ask_merge(mut s, name, true)
+                return true
+            }
+        }
+    }
+    if kind is .Tags {
+        if item is .Some(.Tag { name }) {
+            let name = name.clone()
+            if code == 32u32 {
+                queue(
+                    mut s,
+                    fiveed.git.model.Action.Refs {
+                        action: fiveed.git.refs.RefAction.CheckoutTag { tag: name },
+                    },
+                )
+                return true
+            }
+            if code == 'n' && !shift {
+                ask_new_branch(mut s, name)
+                return true
+            }
+            if code == 'd' && !shift {
+                let label = selected_label(s)
+                ask_confirm(
+                    mut s,
+                    "Delete tag ${label}?",
+                    fiveed.git.model.Action.Refs {
+                        action: fiveed.git.refs.RefAction.DeleteTag { tag: name },
+                    },
+                )
+                return true
+            }
+            if code == 'm' || code == 'r' {
+                log(mut s, "Merge or rebase onto a branch")
+                return true
+            }
         }
     }
     if kind is .Worktrees {
-        match item {
-            .Some(.Worktree { path }) => {
-                let path = path.clone()
-                if code == terminal.KEY_ENTER || code == 32u32 {
-                    let current = match s.git.snapshot {
-                        .Some(snap) => snap.root == path,
-                        .None => false,
-                    }
-                    if current {
-                        log(mut s, "The panel is in that worktree already")
-                    } else {
-                        log(mut s, "Switching worktrees needs the shell; open the folder there")
-                    }
-                    return true
+        if item is .Some(.Worktree { path }) {
+            let path = path.clone()
+            if code == terminal.KEY_ENTER || code == 32u32 {
+                let current = if s.git.snapshot is .Some(snap) {
+                    snap.root == path
+                } else {
+                    false
                 }
-                if code == 'd' {
-                    let current = match s.git.snapshot {
-                        .Some(snap) => snap.root == path,
-                        .None => false,
-                    }
-                    if current {
-                        log(mut s, "The panel is in that worktree. Switch to another one first")
-                    } else if shift {
-                        ask_confirm(
-                            mut s,
-                            "Remove the worktree and its folder, with changes that are not committed?",
-                            fiveed.git.model.Action.Refs {
-                                action: fiveed.git.refs.RefAction.RemoveWorktree { path, force: true },
-                            },
-                        )
-                    } else {
-                        ask_confirm(
-                            mut s,
-                            "Remove the worktree and its folder?",
-                            fiveed.git.model.Action.Refs {
-                                action: fiveed.git.refs.RefAction.RemoveWorktree { path, force: false },
-                            },
-                        )
-                    }
-                    return true
+                if current {
+                    log(mut s, "The panel is in that worktree already")
+                } else {
+                    log(mut s, "Switching worktrees needs the shell; open the folder there")
                 }
-                if code == 'm' || code == 'r' {
-                    return true
-                }
+                return true
             }
-            _ => (),
+            if code == 'd' {
+                let current = if s.git.snapshot is .Some(snap) {
+                    snap.root == path
+                } else {
+                    false
+                }
+                if current {
+                    log(mut s, "The panel is in that worktree. Switch to another one first")
+                } else if shift {
+                    ask_confirm(
+                        mut s,
+                        "Remove the worktree and its folder, with changes that are not committed?",
+                        fiveed.git.model.Action.Refs {
+                            action: fiveed.git.refs.RefAction.RemoveWorktree { path, force: true },
+                        },
+                    )
+                } else {
+                    ask_confirm(
+                        mut s,
+                        "Remove the worktree and its folder?",
+                        fiveed.git.model.Action.Refs {
+                            action: fiveed.git.refs.RefAction.RemoveWorktree { path, force: false },
+                        },
+                    )
+                }
+                return true
+            }
+            if code == 'm' || code == 'r' {
+                return true
+            }
         }
         if code == 'n' && !shift {
             ask_worktree(mut s)
@@ -2004,34 +1997,31 @@ priv fn stash_key(mut s: fiveed.app.state.State, code: u32, shift: bool) -> bool
     if shift {
         return false
     }
-    match selected_item(s) {
-        .Some(.Stash { id }) => {
-            let id = id.clone()
-            if code == 32u32 {
-                queue(
-                    mut s,
-                    fiveed.git.model.Action.ApplyStash { key: id },
-                )
-                return true
-            }
-            if code == 'g' {
-                queue(
-                    mut s,
-                    fiveed.git.model.Action.PopStash { key: id },
-                )
-                return true
-            }
-            if code == 'd' {
-                let label = selected_label(s)
-                ask_confirm(
-                    mut s,
-                    "Drop ${label}?",
-                    fiveed.git.model.Action.DropStash { key: id },
-                )
-                return true
-            }
+    if selected_item(s) is .Some(.Stash { id }) {
+        let id = id.clone()
+        if code == 32u32 {
+            queue(
+                mut s,
+                fiveed.git.model.Action.ApplyStash { key: id },
+            )
+            return true
         }
-        _ => (),
+        if code == 'g' {
+            queue(
+                mut s,
+                fiveed.git.model.Action.PopStash { key: id },
+            )
+            return true
+        }
+        if code == 'd' {
+            let label = selected_label(s)
+            ask_confirm(
+                mut s,
+                "Drop ${label}?",
+                fiveed.git.model.Action.DropStash { key: id },
+            )
+            return true
+        }
     }
     false
 }
@@ -2134,10 +2124,8 @@ pub fn failed(
 
 /// Panel-local key handling: plain keys only (no Control or Alt chords).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
-    let (code, mods, _kind) = match fiveed.app.keys.unpack_key(ev) {
-        .Some(k) => k,
-        .None => return tui.Action.None,
-    }
+    let .Some(k) = fiveed.app.keys.unpack_key(ev) else { return tui.Action.None }
+    let (code, mods, _kind) = k
     let ctrl = (mods & terminal.MOD_CTRL) != 0u8
     let shift = (mods & terminal.MOD_SHIFT) != 0u8
     if ctrl {
@@ -2154,38 +2142,35 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     // A second key finishes `m` (in-progress) or `g` (reset) choices.
     if s.git.op_choice {
         s.git.op_choice = false
-        let op_opt: Option<fiveed.git.ops.Op> = match s.git.snapshot {
-            .Some(snap) => snap.in_progress.clone(),
-            .None => Option.None,
+        let op_opt: Option<fiveed.git.ops.Op> = if s.git.snapshot is .Some(snap) {
+            snap.in_progress.clone()
+        } else {
+            Option.None
         }
-        match op_opt {
-            .Some(op) => {
-                if code == 'c' {
-                    queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Continue })
-                    return tui.Action.Redraw
-                }
-                if code == 'a' {
-                    queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Abort })
-                    return tui.Action.Redraw
-                }
-                if code == 's' {
-                    if op.skips() {
-                        queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Skip })
-                    } else {
-                        log(mut s, "A ${fiveed.git.ops.Op.name(op)} cannot be skipped")
-                    }
-                    return tui.Action.Redraw
-                }
+        let .Some(op) = op_opt else {
+            log(mut s, "No merge, rebase, cherry-pick or revert is in progress")
+            return tui.Action.None
+        }
+        if code == 'c' {
+            queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Continue })
+            return tui.Action.Redraw
+        }
+        if code == 'a' {
+            queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Abort })
+            return tui.Action.Redraw
+        }
+        if code == 's' {
+            if op.skips() {
+                queue(mut s, fiveed.git.model.Action.Op { action: fiveed.git.ops.OpAction.Skip })
+            } else {
+                log(mut s, "A ${fiveed.git.ops.Op.name(op)} cannot be skipped")
             }
-            .None => log(mut s, "No merge, rebase, cherry-pick or revert is in progress"),
+            return tui.Action.Redraw
         }
         return tui.Action.None
     }
     if s.git.reset_commit is .Some(_) {
-        let hash: str = match s.git.reset_commit {
-            .Some(h) => h.clone(),
-            .None => "".clone(),
-        }
+        let hash: str = s.git.reset_commit.clone() ?? "".clone()
         s.git.reset_commit = Option.None
         if code == 's' {
             queue(
@@ -2229,21 +2214,25 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     }
     if code == terminal.KEY_DOWN || (code == 'j' && !shift) {
         s.git.move_cursor(1i64)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_UP || (code == 'k' && !shift) {
         s.git.move_cursor(-1i64)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_HOME || code == '<' {
         let back = -(s.git.cursor().to_i64())
         s.git.move_cursor(back)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_END || code == '>' {
         let n = s.git.rows().len().to_i64()
         let want = if n > 0i64 { n - 1i64 - s.git.cursor().to_i64() } else { 0i64 }
         s.git.move_cursor(want)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_PAGE_DOWN {
@@ -2273,6 +2262,7 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     if code >= '1' && code <= '5' {
         let ix = (code - '1').to_u64()
         s.git.set_box(fiveed.app.git_panel.GitBox.from_index(ix))
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == '/' {
@@ -2286,21 +2276,15 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     }
     if code == 'R' {
         if s.git.active is .Branches && s.git.branch_list == 0u64 {
-            match selected_item(s) {
-                .Some(.Branch { name }) => {
-                    ask_rename_branch(mut s, name)
-                    return tui.Action.Redraw
-                }
-                _ => (),
+            if selected_item(s) is .Some(.Branch { name }) {
+                ask_rename_branch(mut s, name)
+                return tui.Action.Redraw
             }
         }
         if s.git.active is .Branches && s.git.branch_list == 2u64 {
-            match selected_item(s) {
-                .Some(.Tag { .. }) => {
-                    log(mut s, "Merge or rebase onto a branch")
-                    return tui.Action.Redraw
-                }
-                _ => (),
+            if selected_item(s) is .Some(.Tag { .. }) {
+                log(mut s, "Merge or rebase onto a branch")
+                return tui.Action.Redraw
             }
         }
         s.git.request_refresh()
@@ -2310,29 +2294,26 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     // In-progress operations: `m` then `c` continue, `a` abort, `s` skip.
     if code == 'm' && !shift {
         if s.git.active is .Branches && s.git.branch_list == 2u64 {
-            match selected_item(s) {
-                .Some(.Tag { .. }) => {
-                    log(mut s, "Merge or rebase onto a branch")
-                    return tui.Action.Redraw
-                }
-                _ => (),
+            if selected_item(s) is .Some(.Tag { .. }) {
+                log(mut s, "Merge or rebase onto a branch")
+                return tui.Action.Redraw
             }
         }
-        let op_opt: Option<fiveed.git.ops.Op> = match s.git.snapshot {
-            .Some(snap) => snap.in_progress.clone(),
-            .None => Option.None,
+        let op_opt: Option<fiveed.git.ops.Op> = if s.git.snapshot is .Some(snap) {
+            snap.in_progress.clone()
+        } else {
+            Option.None
         }
-        match op_opt {
-            .Some(op) => {
-                s.git.op_choice = true
-                let skip = if op.skips() { ", s skip" } else { "" }
-                log(
-                    mut s,
-                    "A ${fiveed.git.ops.Op.name(op)} is in progress. c continue, a abort${skip}",
-                )
-            }
-            .None => log(mut s, "No merge, rebase, cherry-pick or revert is in progress"),
+        let .Some(op) = op_opt else {
+            log(mut s, "No merge, rebase, cherry-pick or revert is in progress")
+            return tui.Action.Redraw
         }
+        s.git.op_choice = true
+        let skip = if op.skips() { ", s skip" } else { "" }
+        log(
+            mut s,
+            "A ${fiveed.git.ops.Op.name(op)} is in progress. c continue, a abort${skip}",
+        )
         return tui.Action.Redraw
     }
     // `z` undoes the last move of the branch (reflog), in any box.
@@ -2354,9 +2335,8 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     }
     if s.git.active is .Commits {
         if code == 'n' && !shift {
-            match selected_commit(s) {
-                .Some(picked) => ask_new_branch(mut s, picked.0.hash),
-                .None => (),
+            if selected_commit(s) is .Some(picked) {
+                ask_new_branch(mut s, picked.0.hash)
             }
             return tui.Action.Redraw
         }
@@ -2387,136 +2367,115 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
             return tui.Action.Redraw
         }
         if code == 't' && !shift {
-            match selected_commit(s) {
-                .Some(picked) => {
-                    let commit = picked.0
-                    ask_confirm(
-                        mut s,
-                        "Revert the commit (a new commit that undoes it)?  ${commit_shown(commit.clone())}",
-                        fiveed.git.model.Action.History {
-                            edit: fiveed.git.history.Edit.Revert { commit: commit.hash },
-                        },
-                    )
-                }
-                .None => (),
+            if selected_commit(s) is .Some(picked) {
+                let commit = picked.0.clone()
+                ask_confirm(
+                    mut s,
+                    "Revert the commit (a new commit that undoes it)?  ${commit_shown(commit.clone())}",
+                    fiveed.git.model.Action.History {
+                        edit: fiveed.git.history.Edit.Revert { commit: commit.hash },
+                    },
+                )
             }
             return tui.Action.Redraw
         }
         if code == 'd' && !shift {
-            match selected_commit(s) {
-                .Some(picked) => {
-                    let commit = picked.0
-                    if guard_no_merge(mut s, picked.1) {
-                        ask_confirm(
-                            mut s,
-                            "Drop the commit? Its changes are lost from the branch.  ${commit_shown(commit.clone())}",
-                            fiveed.git.model.Action.History {
-                                edit: fiveed.git.history.Edit.Rebase {
-                                    commit: commit.hash,
-                                    step: fiveed.git.history.Step.Drop,
-                                },
+            if selected_commit(s) is .Some(picked) {
+                let commit = picked.0.clone()
+                if guard_no_merge(mut s, picked.1) {
+                    ask_confirm(
+                        mut s,
+                        "Drop the commit? Its changes are lost from the branch.  ${commit_shown(commit.clone())}",
+                        fiveed.git.model.Action.History {
+                            edit: fiveed.git.history.Edit.Rebase {
+                                commit: commit.hash,
+                                step: fiveed.git.history.Step.Drop,
                             },
-                        )
-                    }
+                        },
+                    )
                 }
-                .None => (),
             }
             return tui.Action.Redraw
         }
         if code == 's' && !shift {
-            match selected_commit(s) {
-                .Some(picked) => {
-                    let commit = picked.0
-                    if guard_no_merge(mut s, picked.1) {
-                        ask_confirm(
-                            mut s,
-                            "Squash into the commit before it?  ${commit_shown(commit.clone())}",
-                            fiveed.git.model.Action.History {
-                                edit: fiveed.git.history.Edit.Rebase {
-                                    commit: commit.hash,
-                                    step: fiveed.git.history.Step.Squash,
-                                },
+            if selected_commit(s) is .Some(picked) {
+                let commit = picked.0.clone()
+                if guard_no_merge(mut s, picked.1) {
+                    ask_confirm(
+                        mut s,
+                        "Squash into the commit before it?  ${commit_shown(commit.clone())}",
+                        fiveed.git.model.Action.History {
+                            edit: fiveed.git.history.Edit.Rebase {
+                                commit: commit.hash,
+                                step: fiveed.git.history.Step.Squash,
                             },
-                        )
-                    }
+                        },
+                    )
                 }
-                .None => (),
             }
             return tui.Action.Redraw
         }
         if code == 'f' && !shift {
-            match selected_commit(s) {
-                .Some(picked) => {
-                    let commit = picked.0
-                    if guard_no_merge(mut s, picked.1) {
-                        ask_confirm(
-                            mut s,
-                            "Fix up into the commit before it (its message stays)?  ${commit_shown(commit.clone())}",
-                            fiveed.git.model.Action.History {
-                                edit: fiveed.git.history.Edit.Rebase {
-                                    commit: commit.hash,
-                                    step: fiveed.git.history.Step.Fixup,
-                                },
+            if selected_commit(s) is .Some(picked) {
+                let commit = picked.0.clone()
+                if guard_no_merge(mut s, picked.1) {
+                    ask_confirm(
+                        mut s,
+                        "Fix up into the commit before it (its message stays)?  ${commit_shown(commit.clone())}",
+                        fiveed.git.model.Action.History {
+                            edit: fiveed.git.history.Edit.Rebase {
+                                commit: commit.hash,
+                                step: fiveed.git.history.Step.Fixup,
                             },
-                        )
-                    }
+                        },
+                    )
                 }
-                .None => (),
             }
             return tui.Action.Redraw
         }
         if code == 'e' && !shift {
-            match selected_commit(s) {
-                .Some(picked) => {
-                    let commit = picked.0
-                    if guard_no_merge(mut s, picked.1) {
-                        queue(
-                            mut s,
-                            fiveed.git.model.Action.History {
-                                edit: fiveed.git.history.Edit.Rebase {
-                                    commit: commit.hash,
-                                    step: fiveed.git.history.Step.Edit,
-                                },
+            if selected_commit(s) is .Some(picked) {
+                let commit = picked.0.clone()
+                if guard_no_merge(mut s, picked.1) {
+                    queue(
+                        mut s,
+                        fiveed.git.model.Action.History {
+                            edit: fiveed.git.history.Edit.Rebase {
+                                commit: commit.hash,
+                                step: fiveed.git.history.Step.Edit,
                             },
-                        )
-                    }
+                        },
+                    )
                 }
-                .None => (),
             }
             return tui.Action.Redraw
         }
         if code == 'F' {
-            match selected_commit(s) {
-                .Some(picked) => {
-                    let commit = picked.0
-                    if !has_staged(s) {
-                        log(mut s, "Nothing is staged. Stage the changes first, then press F")
-                    } else {
-                        queue(
-                            mut s,
-                            fiveed.git.model.Action.History {
-                                edit: fiveed.git.history.Edit.FixupStaged { commit: commit.hash },
-                            },
-                        )
-                    }
+            if selected_commit(s) is .Some(picked) {
+                let commit = picked.0.clone()
+                if !has_staged(s) {
+                    log(mut s, "Nothing is staged. Stage the changes first, then press F")
+                } else {
+                    queue(
+                        mut s,
+                        fiveed.git.model.Action.History {
+                            edit: fiveed.git.history.Edit.FixupStaged { commit: commit.hash },
+                        },
+                    )
                 }
-                .None => (),
             }
             return tui.Action.Redraw
         }
         if code == 32u32 {
-            match selected_commit(s) {
-                .Some(picked) => {
-                    let commit = picked.0
-                    ask_confirm(
-                        mut s,
-                        "Check out the commit? The head is detached.  ${commit_shown(commit.clone())}",
-                        fiveed.git.model.Action.History {
-                            edit: fiveed.git.history.Edit.Checkout { commit: commit.hash },
-                        },
-                    )
-                }
-                .None => (),
+            if selected_commit(s) is .Some(picked) {
+                let commit = picked.0.clone()
+                ask_confirm(
+                    mut s,
+                    "Check out the commit? The head is detached.  ${commit_shown(commit.clone())}",
+                    fiveed.git.model.Action.History {
+                        edit: fiveed.git.history.Edit.Checkout { commit: commit.hash },
+                    },
+                )
             }
             return tui.Action.Redraw
         }
@@ -2551,13 +2510,15 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
         return tui.Action.Redraw
     }
     if code == '-' {
-        let super_opt: Option<str> = match s.git.snapshot {
-            .Some(snap) => snap.refs.superproject.clone(),
-            .None => Option.None,
+        let super_opt: Option<str> = if s.git.snapshot is .Some(snap) {
+            snap.refs.superproject.clone()
+        } else {
+            Option.None
         }
-        match super_opt {
-            .Some(_) => log(mut s, "Back in the repository above"),
-            .None => log(mut s, "This repository is not a submodule"),
+        if super_opt is .Some(_) {
+            log(mut s, "Back in the repository above")
+        } else {
+            log(mut s, "This repository is not a submodule")
         }
         return tui.Action.Redraw
     }
@@ -2568,6 +2529,7 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     if code == terminal.KEY_ESCAPE {
         if s.git.filter.len() > 0u64 {
             s.git.set_filter("")
+            request_preview(mut s)
             return tui.Action.Redraw
         }
         return tui.Action.None

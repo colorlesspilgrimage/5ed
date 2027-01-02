@@ -324,6 +324,126 @@ test "git panel: the preview shows the diff of the selected file" {
     }
 }
 
+test "git panel: moving the selection loads the preview through the job layer" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic, fiveed.proc.ProcSys } {
+        let td: std.r#test.TempDir = std.r#test.TempDir.with_prefix("fiveed-app-git-preview-job")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root: str = std.r#test.TempDir.path(td)
+        fixture(root)?
+        let state = panel_state(root)?
+        let requests = std.sync.Channel.unbounded<fiveed.app.jobs.JobRequest>()
+        let request_sink = std.sync.Channel.sink(requests)
+        let results = std.sync.Channel.unbounded<fiveed.app.jobs.JobReply>()
+        let result_sink = std.sync.Channel.sink(results)
+        let inbox = std.sync.Channel.new<fiveed.app.state.Msg>(4u64)
+        let inbox_sink = std.sync.Channel.sink(inbox)
+        let jobs = fiveed.app.jobs.Jobs.new(move request_sink, move results, move result_sink, move inbox_sink)
+
+        // Switching to the Files box makes the selected row's preview wanted.
+        assert fiveed.app.git_panel.handle_key(mut state, key('2')) is .Redraw
+        assert state.git.preview_pending
+        assert state.pending.len() == 0u64
+        // Move the cursor onto a.txt with j.
+        let rows = state.git.rows()
+        let at_a = 0u64
+        for i in 0..rows.len() {
+            match rows[i].item.clone() {
+                .File { change } => if change.path == "a.txt" {
+                    at_a = i
+                },
+                _ => (),
+            }
+        }
+        for _i in 0..at_a {
+            assert fiveed.app.git_panel.handle_key(mut state, key('j')) is .Redraw
+        }
+        // The wanted preview becomes one GitPreview job for the selected row.
+        assert fiveed.app.handle_msg(mut state, mut jobs, fiveed.app.state.Msg.Noop) is .Redraw
+        assert !fiveed.app.git_panel.preview_wanted(state)
+        assert state.pending.len() == 0u64
+        assert state.jobs.len() == 1u64
+        let slot = state.jobs[0u64].id
+        let req = match std.sync.Channel.try_recv(requests) {
+            .Ok(r) => r,
+            .Err(_) => {
+                assert false
+                fiveed.app.jobs.JobRequest.GitPreview { slot: 0u64, root: "".clone(), item: fiveed.git.model.Item.Head }
+            }
+        }
+        let (req_slot, req_root, req_item) = match req {
+            .GitPreview { slot: s, root: r, item } => (s, r, item),
+            _ => {
+                assert false
+                (0u64, "".clone(), fiveed.git.model.Item.Head)
+            }
+        }
+        assert req_slot == slot
+        assert req_root == root
+        let outcome = fiveed.app.jobs.run_git_preview(req_root, req_item)
+        let a_outcome = outcome.clone()
+        match outcome.clone() {
+            .GitPreview { preview, error, .. } => {
+                assert error.len() == 0u64
+                assert preview is .Some(_)
+            }
+            _ => assert false,
+        }
+        let reply = fiveed.app.jobs.JobReply { slot, outcome }
+        assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move reply)
+        assert state.git.preview is .Some(_)
+        assert state.git.preview_item is .Some(_)
+        let lines = joined_lines_of(state.git.preview_lines.clone())
+        assert std.text.contains(lines, "diff --git a/a.txt b/a.txt")
+        assert std.text.contains(lines, "+three")
+        // The staged side of a.txt is empty; switching back shows the work diff.
+        state.git.set_preview_staged(true)
+        assert state.git.preview_lines.len() == 0u64
+        state.git.set_preview_staged(false)
+        assert std.text.contains(joined_lines_of(state.git.preview_lines.clone()), "+three")
+        // Enter opens the hunk view instead of the old "No diff to stage" log.
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_ENTER)) is .Redraw
+        assert state.git.stage_open
+        assert !std.text.contains(fiveed.app.git_panel.GitPanelState.log_text(state.git), "No diff to stage")
+        assert fiveed.app.git_panel.handle_key(mut state, key(terminal.KEY_ESCAPE)) is .Redraw
+        assert !state.git.stage_open
+
+        // Moving to b.txt wants another read; a stale reply for a.txt is ignored.
+        assert fiveed.app.git_panel.handle_key(mut state, key('j')) is .Redraw
+        assert fiveed.app.git_panel.preview_wanted(state)
+        assert state.pending.len() == 0u64
+        assert fiveed.app.handle_msg(mut state, mut jobs, fiveed.app.state.Msg.Noop) is .Redraw
+        assert state.jobs.len() == 1u64
+        let b_slot = state.jobs[0u64].id
+        let b_req = match std.sync.Channel.try_recv(requests) {
+            .Ok(r) => r,
+            .Err(_) => {
+                assert false
+                fiveed.app.jobs.JobRequest.GitPreview { slot: 0u64, root: "".clone(), item: fiveed.git.model.Item.Head }
+            }
+        }
+        let (b_req_root, b_req_item) = match b_req {
+            .GitPreview { root: r, item, .. } => (r, item),
+            _ => {
+                assert false
+                ("".clone(), fiveed.git.model.Item.Head)
+            }
+        }
+        let stale = fiveed.app.jobs.JobReply { slot: 999u64, outcome: a_outcome }
+        assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move stale)
+        assert state.git.preview is .None
+        assert state.git.preview_lines.len() == 0u64
+        let b_outcome = fiveed.app.jobs.run_git_preview(b_req_root, b_req_item)
+        let b_reply = fiveed.app.jobs.JobReply { slot: b_slot, outcome: b_outcome }
+        assert fiveed.app.jobs.apply_reply(mut state, mut jobs, move b_reply)
+        assert std.text.contains(joined_lines_of(state.git.preview_lines.clone()), "+new file")
+
+        fiveed.app.jobs.Jobs.close(move jobs)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move inbox)
+    }
+}
+
 priv fn joined_lines_of(lines: Vec<str>) -> str {
     let b = std.text.Builder.new()
     for i in 0..lines.len() {

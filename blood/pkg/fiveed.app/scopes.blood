@@ -66,21 +66,19 @@ priv fn sort_pairs(mut v: Vec<(u64, u64)>) {
 
 /// The pane's selection when it is exactly one brace pair.
 priv fn pair_selection(view: fiveed.core.buffer.View, pairs: Vec<(u64, u64)>) -> Option<(u64, u64)> {
-    match fiveed.core.buffer.View.selection(view) {
-        .Some(sel) => {
-            if sel.0 == sel.1 {
-                return Option.None
-            }
-            let n = pairs.len()
-            for i in 0..n {
-                if pairs[i].0 == sel.0 && pairs[i].1 == sel.1 {
-                    return Option.Some(sel)
-                }
-            }
-            Option.None
-        }
-        .None => Option.None,
+    let .Some(sel) = fiveed.core.buffer.View.selection(view) else {
+        return Option.None
     }
+    if sel.0 == sel.1 {
+        return Option.None
+    }
+    let n = pairs.len()
+    for i in 0..n {
+        if pairs[i].0 == sel.0 && pairs[i].1 == sel.1 {
+            return Option.Some(sel)
+        }
+    }
+    Option.None
 }
 
 /// `select_surrounding_scope` and friends: select the brace pair `which`
@@ -92,13 +90,10 @@ pub fn select(mut s: fiveed.app.state.State, which: Select) -> bool {
     }
     let pos = s.panels[i].view.cursor
     let view = s.panels[i].view
-    let ps = match pairs(s, i) {
-        .Some(v) => v,
-        .None => {
-            s.note("File is too large to scan scopes; wait for indexing")
-            return false
-        }
-    };
+    let .Some(ps) = pairs(s, i) else {
+        s.note("File is too large to scan scopes; wait for indexing")
+        return false
+    }
     let selection = pair_selection(view, ps.clone())
     let n = ps.len()
     let found: Option<(u64, u64)> = match which {
@@ -139,10 +134,7 @@ pub fn select(mut s: fiveed.app.state.State, which: Select) -> bool {
             out
         }
         .NextAfterCurrent => {
-            let base = match selection {
-                .Some(sel) => sel.1,
-                .None => pos,
-            }
+            let base = if selection is .Some(sel) { sel.1 } else { pos }
             let out: Option<(u64, u64)> = Option.None
             for k in 0..n {
                 let r = ps[k]
@@ -178,30 +170,26 @@ pub fn select(mut s: fiveed.app.state.State, which: Select) -> bool {
                 k = k - 1u64
             }
             let out: Option<(u64, u64)> = Option.None
-            match near {
-                .Some(inner) => {
-                    for j in 0..n {
-                        let r = ps[j]
-                        if r.0 < inner.0 && inner.0 < r.1 {
-                            out = Option.Some(r)
-                            break
-                        }
+            if near is .Some(inner) {
+                for j in 0..n {
+                    let r = ps[j]
+                    if r.0 < inner.0 && inner.0 < r.1 {
+                        out = Option.Some(r)
+                        break
                     }
                 }
-                .None => (),
             }
             out
         }
     };
-    match found {
-        .Some(r) => {
-            let next = s.panels[i].clone()
-            next.view.cursor = r.0
-            next.view.mark = Option.Some(r.1)
-            s.panels[i] = next
-            true
-        }
-        .None => false,
+    if found is .Some(r) {
+        let next = s.panels[i].clone()
+        next.view.cursor = r.0
+        next.view.mark = Option.Some(r.1)
+        s.panels[i] = next
+        true
+    } else {
+        false
     }
 }
 
@@ -214,17 +202,13 @@ pub fn delete(mut s: fiveed.app.state.State) -> bool {
         return false
     }
     let view = s.panels[i].view
-    let ps = match pairs(s, i) {
-        .Some(v) => v,
-        .None => {
-            s.note("File is too large to scan scopes; wait for indexing")
-            return false
-        }
-    };
-    let range = match pair_selection(view, ps) {
-        .Some(r) => r,
-        .None => return false,
-    };
+    let .Some(ps) = pairs(s, i) else {
+        s.note("File is too large to scan scopes; wait for indexing")
+        return false
+    }
+    let .Some(range) = pair_selection(view, ps) else {
+        return false
+    }
     let b = s.panels[i].doc.buffer
     let row_a = b.row(range.0)
     let row_z = b.row(range.1)
@@ -302,9 +286,10 @@ pub fn place(mut s: fiveed.app.state.State) -> bool {
     }
     let view = s.panels[i].view
     let pos = view.cursor
-    let range = match fiveed.core.buffer.View.selection(view) {
-        .Some(sel) => sel,
-        .None => (pos, pos),
+    let range = if fiveed.core.buffer.View.selection(view) is .Some(sel) {
+        sel
+    } else {
+        (pos, pos)
     }
     let b = s.panels[i].doc.buffer
     let a = b.start(b.row(range.0))
@@ -353,12 +338,13 @@ pub fn close_all_code(mut s: fiveed.app.state.State) -> bool {
     while i > 0u64 {
         let ix = i - 1u64
         let pane = s.panels[ix].clone()
-        let is_code: bool = match pane.doc.path() {
-            .Some(p) => match (try std.path.file_name(p)) {
+        let is_code: bool = if pane.doc.path() is .Some(p) {
+            match (try std.path.file_name(p)) {
                 .Ok(name) => fiveed.app.jumps.has_extension(name, exts.clone()),
                 .Err(_) => false,
-            },
-            .None => false,
+            }
+        } else {
+            false
         }
         if is_code {
             if pane.doc.buffer.is_dirty() {
