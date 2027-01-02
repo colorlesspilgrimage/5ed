@@ -36,9 +36,9 @@ In M6: everything in the parity checklist marked **M6.x** below.
 Catch-up wave (after M6, tracked in §11): keyboard macros (`*keyboard*`),
 snippets, `project_reprint`, theme/font keys, `execute_any_cli` repeat,
 follow-mode animation + agent status dots, the touched-file watcher, and
-agent-pane mouse selection/drag. Still deferred: git history rewrites beyond
-the panel's read views (rebase/reword/drop/squash/fixup/move/cherry-pick/
-revert/reset).
+agent-pane mouse selection/drag, and git history rewrites
+(rebase/reword/drop/squash/fixup/edit/move/cherry-pick/revert/reset, in-progress
+continue/abort/skip, reflog undo).
 
 ## 2. Probes (M6.0) — results
 
@@ -524,7 +524,7 @@ signatures.
 | buffers-and-jumps | jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`) | `keys.blood` | M6.1 dispatch + M6.3 behaviour |
 | code-index | symbol index, jump to definition | `fiveed.syntax.Index`, `jobs.blood` (Syntax), `listers.blood` | M6.5; index tests already in `fiveed.syntax` |
 | git | open/close, five boxes, preview, keys, filter, stage/unstage, commit/amend, discard, ignore, stash, branches/remotes/tags/worktrees, hunk/line staging, graph | `git_panel.blood` + `fiveed.git` | M6.3 fixture-repo frames and key tests |
-| git | history rewrites (rebase, reword, drop, squash, fixup, move, cherry-pick, revert, reset) | `git_panel.blood` | **deferred** (read views in M6; write ops only stage/unstage/discard/commit/amend/stash/ignore/checkout/new branch/rename) |
+| git | history rewrites (rebase, reword, drop, squash, fixup, edit, move, cherry-pick, revert, reset, in-progress continue/abort/skip, reflog undo) | `git_panel.blood`, `jobs.blood`, `fiveed.git.history` | M6.5 `git_panel_test` fixture repos: reword/drop/squash/fixup/edit/move, merge refusal, conflict stop + `m` `a`, cherry-pick single + marked range, revert, reset soft/mixed/hard, `z` undo/redo, filter refusals, `IN PROGRESS` status box; `keys_test` dispatch |
 | projects | project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint` | `fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood` | M6.3/M6.5; catch-up: `project_reprint` job rewrites the project file via `Project.reprint`, refusals to `*messages*` (`parity_test`) |
 | agents | agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap | `agent_panel.blood`, `session.blood`, `keys.blood` | M6.4 |
 | agents | follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload | `session.blood`, `agent_panel.blood`, `editor.blood`, `draw.blood`, `jobs.blood`, `app.blood` | reload check in M6.5; catch-up: `follow_test` (watcher filters/caps/open-once, replay timing/caps/line-by-line/strike/fade, agent dots/working/idle, pty selection click/double/triple/drag/copy, follow and selection goldens) and `wire_test` (Session wired into `run`: spawn, ticks, watcher poll, key/mouse/copy/paste routing, follow toggle, disk-reload replay) |

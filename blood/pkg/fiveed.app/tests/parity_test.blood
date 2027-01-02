@@ -29,7 +29,7 @@ priv fn parity_rows() -> Vec<ParityRow> {
     rows.push(row("buffers-and-jumps", "jump keys (`Alt+N`, `Alt+Shift+N`, `Alt+Shift+M`, `Alt+.`, `Alt+,`, `Control+Shift+.`, `Return`, `Shift+Return`, `Control+P`)", "`keys.blood`", "M6.1 dispatch + M6.3 behaviour", false))
     rows.push(row("code-index", "symbol index, jump to definition", "`fiveed.syntax.Index`, `jobs.blood` (Syntax), `listers.blood`", "M6.5; index tests already in `fiveed.syntax`", false))
     rows.push(row("git", "open/close, five boxes, preview, keys, filter, stage/unstage, commit/amend, discard, ignore, stash, branches/remotes/tags/worktrees, hunk/line staging, graph", "`git_panel.blood` + `fiveed.git`", "M6.3 fixture-repo frames and key tests", false))
-    rows.push(row("git", "history rewrites (rebase, reword, drop, squash, fixup, move, cherry-pick, revert, reset)", "`git_panel.blood`", "**deferred** (read views in M6; write ops only stage/unstage/discard/commit/amend/stash/ignore/checkout/new branch/rename)", true))
+    rows.push(row("git", "history rewrites (rebase, reword, drop, squash, fixup, edit, move, cherry-pick, revert, reset, in-progress continue/abort/skip, reflog undo)", "`git_panel.blood`, `jobs.blood`, `fiveed.git.history`", "M6.5 `git_panel_test` fixture repos: reword/drop/squash/fixup/edit/move, merge refusal, conflict stop + m a, cherry-pick, revert, reset, undo, filter refusals; `keys_test` dispatch", false))
     rows.push(row("projects", "project load, commands, F-keys, `project_command_lister`, build without project, `project_reprint`", "`fiveed.project` (done), `build_panel.blood`, `keys.blood`, `jobs.blood`", "M6.3/M6.5; `project_reprint` catch-up in `parity_test`", false))
     rows.push(row("agents", "agent open/close, keys_agent, key forwarding, scrollback, mouse forwarding, exit + restart, 8-pane cap", "`agent_panel.blood`, `session.blood`, `keys.blood`", "M6.4", false))
     rows.push(row("agents", "follow mode animation, agent colours/dots in the status bar, touched-file watcher (`agent_open_touched_files`), 4 Hz reload", "`session.blood`, `jobs.blood`", "catch-up: follow tick/reload and touched watcher wired into `run`; `wire_test`, `follow_test`", false))
@@ -79,9 +79,8 @@ test "parity: the checklist table covers every M6 row and has no unchecked row" 
         }
         seen.push(r.doc.clone())
     }
-    // Only the two documented deferrals remain (git history rewrites and the
-    // agent follow-mode/touched-file watcher); everything else is checked.
-    assert deferred_count == 1u64
+    // No documented deferral remains; everything is checked.
+    assert deferred_count == 0u64
     // The M6.5 modules are named by the getting-started row.
     let mut_seen = false
     for r in rows {
