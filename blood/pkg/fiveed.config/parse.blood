@@ -519,12 +519,9 @@ priv fn Parser.value(mut p: Parser, depth: u32) -> Value fails { ConfigError } {
         }
     }
     let word = p.word()?
-    if word == "true" {
-        Value.Bool(true)
-    } else if word == "false" {
-        Value.Bool(false)
-    } else {
-        let index = p.index()?
-        Value.Reference(word, index)
+    match word {
+        "true" => Value.Bool(true),
+        "false" => Value.Bool(false),
+        _ => Value.Reference(word, p.index()?),
     }
 }

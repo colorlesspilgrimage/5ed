@@ -188,25 +188,19 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
             let bad_mod = false
             if fields.len() > 2 {
                 for i in 2..fields.len() {
-                    match fields[i].1.string() {
-                        .Some(m) => {
-                            if m == "Control" {
-                                mods = mods | CONTROL
-                            } else if m == "Alt" {
-                                mods = mods | ALT
-                            } else if m == "Shift" {
-                                mods = mods | SHIFT
-                            } else if m == "Command" {
-                                mods = mods | SUPER
-                            } else {
-                                bad_mod = true
-                                break
-                            }
-                        }
-                        .None => {
+                    let .Some(m) = fields[i].1.string() else {
+                        bad_mod = true
+                        break
+                    }
+                    match m {
+                        "Control" => mods = mods | CONTROL,
+                        "Alt" => mods = mods | ALT,
+                        "Shift" => mods = mods | SHIFT,
+                        "Command" => mods = mods | SUPER,
+                        _ => {
                             bad_mod = true
                             break
-                        }
+                        },
                     }
                 }
             }
