@@ -91,12 +91,9 @@ pub fn BuildPanelState.finish(mut s: BuildPanelState, exit_code: i32) {
 /// Append one output line, sanitized for display, and parse it as a diagnostic.
 pub fn BuildPanelState.push_line(mut s: BuildPanelState, line: str) {
     let row = s.output.len()
-    match fiveed.project.diagnostics.Diagnostic.parse(line) {
-        .Some(d) => {
-            s.diagnostics.push(d)
-            s.diag_rows.push(row)
-        }
-        .None => (),
+    if fiveed.project.diagnostics.Diagnostic.parse(line) is .Some(d) {
+        s.diagnostics.push(d)
+        s.diag_rows.push(row)
     }
     s.output.push(fiveed.app.state.safe_text(line))
     if s.output.len() > MAX_BUILD_LINES {
@@ -118,9 +115,8 @@ pub fn BuildPanelState.push_line(mut s: BuildPanelState, line: str) {
         for i in 0..nd {
             let drow = s.diag_rows[i]
             if drow >= drop_n {
-                match s.diagnostics.get_view(i) {
-                    .Some(d) => keep.push(d.to_owned()),
-                    .None => (),
+                if s.diagnostics.get_view(i) is .Some(d) {
+                    keep.push(d.to_owned())
                 }
                 keep_rows.push(drow - drop_n)
             }
@@ -313,11 +309,10 @@ priv fn next_jump_index(diags: Vec<fiveed.project.diagnostics.Diagnostic>, start
     let n = diags.len()
     let i = start
     while i < n {
-        match diags.get_view(i) {
-            .Some(d) => if !d.sub {
+        if diags.get_view(i) is .Some(d) {
+            if !d.sub {
                 return Option.Some(i)
-            },
-            .None => (),
+            }
         }
         i += 1u64
     }
@@ -345,10 +340,8 @@ pub fn jump_at_cursor(mut s: fiveed.app.state.State) -> tui.Action {
 
 /// Panel-local key handling (`keys_file` passes unmatched keys here).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
-    let (code, _mods, _kind) = match fiveed.app.keys.unpack_key(ev) {
-        .Some(k) => k,
-        .None => return tui.Action.None,
-    }
+    let .Some(k) = fiveed.app.keys.unpack_key(ev) else { return tui.Action.None }
+    let (code, _mods, _kind) = k
     if code == 'q' || code == terminal.KEY_ESCAPE {
         // `q` / Escape close the panel and return to the editor; the panel
         // opens on its own when a project command starts a build.
