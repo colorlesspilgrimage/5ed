@@ -180,10 +180,7 @@ pub fn status_text(s: BuildPanelState) -> str {
         .Idle => "idle".clone(),
         .Running => "running".clone(),
         .Passed => "passed".clone(),
-        .Failed => match s.exit_code {
-            .Some(code) => "failed (exit ${code})",
-            .None => "failed".clone(),
-        },
+        .Failed => if s.exit_code is .Some(code) { "failed (exit ${code})" } else { "failed".clone() },
         .Missing => "no build command".clone(),
     }
     let jumps = s.diagnostics.len()
@@ -243,24 +240,20 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
 /// The pane showing `path`, preferring the active pane.
 priv fn find_pane(s: fiveed.app.state.State, path: str) -> Option<u64> {
     let active = fiveed.app.state.State.active_index(s)
-    match s.panels.get_view(active) {
-        .Some(pane) => match pane.doc.path() {
-            .Some(pp) => if fiveed.app.jumps.path_matches(pp, path) {
+    if s.panels.get_view(active) is .Some(pane) {
+        if pane.doc.path() is .Some(pp) {
+            if fiveed.app.jumps.path_matches(pp, path) {
                 return Option.Some(active)
-            },
-            .None => (),
-        },
-        .None => (),
+            }
+        }
     }
     for i in 0..s.panels.len() {
-        match s.panels.get_view(i) {
-            .Some(pane) => match pane.doc.path() {
-                .Some(pp) => if fiveed.app.jumps.path_matches(pp, path) {
+        if s.panels.get_view(i) is .Some(pane) {
+            if pane.doc.path() is .Some(pp) {
+                if fiveed.app.jumps.path_matches(pp, path) {
                     return Option.Some(i)
-                },
-                .None => (),
-            },
-            .None => (),
+                }
+            }
         }
     }
     Option.None
@@ -269,67 +262,50 @@ priv fn find_pane(s: fiveed.app.state.State, path: str) -> Option<u64> {
 /// The diagnostic the editor's cursor is on (the current jump).
 priv fn current_index(s: fiveed.app.state.State) -> Option<u64> {
     let active = fiveed.app.state.State.active_index(s)
-    match s.panels.get_view(active) {
-        .Some(pane) => {
-            let path = match pane.doc.path() {
-                .Some(p) => p,
-                .None => return Option.None,
+    let .Some(pane) = s.panels.get_view(active) else { return Option.None }
+    let .Some(path) = pane.doc.path() else { return Option.None }
+    let row = pane.cursor_row()
+    let n = s.build.diagnostics.len()
+    let i = 0u64
+    while i < n {
+        if s.build.diagnostics.get_view(i) is .Some(d) {
+            if d.line == row + 1u64 && fiveed.app.jumps.path_matches(path, d.path) {
+                return Option.Some(i)
             }
-            let row = pane.cursor_row()
-            let n = s.build.diagnostics.len()
-            let i = 0u64
-            while i < n {
-                match s.build.diagnostics.get_view(i) {
-                    .Some(d) => if d.line == row + 1u64 && fiveed.app.jumps.path_matches(path, d.path) {
-                        return Option.Some(i)
-                    },
-                    .None => (),
-                }
-                i += 1u64
-            }
-            Option.None
         }
-        .None => Option.None,
+        i += 1u64
     }
+    Option.None
 }
 
 /// Follow diagnostic `index`: move the editor cursor to its file, line and column.
 priv fn follow(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
-    let d = match s.build.diagnostics.get_view(index) {
-        .Some(d) => d.clone(),
-        .None => return tui.Action.None,
+    let .Some(dv) = s.build.diagnostics.get_view(index) else { return tui.Action.None }
+    let d = dv.clone()
+    let .Some(ix) = find_pane(s, d.path.clone()) else {
+        s.note("No buffer for ${d.path}:${d.line}:${d.column}")
+        return tui.Action.None
     }
-    match find_pane(s, d.path.clone()) {
-        .Some(ix) => {
-            fiveed.app.jumps.record_follow(mut s, d.path.clone(), d.line, d.column)
-            let pane = s.panels[ix].clone()
-            let off = fiveed.app.jumps.offset_for(pane.doc.buffer, d.line, d.column)
-            let row = pane.doc.buffer.row(off)
-            let next = pane.clone()
-            next.view.cursor = off
-            next.view.mark = Option.None
-            if row < next.top {
-                next.top = row
-            } else if row >= next.top + 24u64 {
-                next.top = row - 20u64
-            }
-            s.panels[ix] = next
-            s.active = ix
-            s.focus = fiveed.app.state.Focus.Editor
-            match s.overlay {
-                .Some(.Build) => {
-                    s.overlay = Option.None
-                }
-                _ => (),
-            }
-            s.note("${d.path}:${d.line}:${d.column}")
-            tui.Action.Redraw
-        }
-        .None => {
-            s.note("No buffer for ${d.path}:${d.line}:${d.column}")
-            tui.Action.None
-        }
+    fiveed.app.jumps.record_follow(mut s, d.path.clone(), d.line, d.column)
+    let pane = s.panels[ix].clone()
+    let off = fiveed.app.jumps.offset_for(pane.doc.buffer, d.line, d.column)
+    let row = pane.doc.buffer.row(off)
+    let next = pane.clone()
+    next.view.cursor = off
+    next.view.mark = Option.None
+    if row < next.top {
+        next.top = row
+    } else if row >= next.top + 24u64 {
+        next.top = row - 20u64
     }
+    s.panels[ix] = next
+    s.active = ix
+    s.focus = fiveed.app.state.Focus.Editor
+    if s.overlay is .Some(.Build) {
+        s.overlay = Option.None
+    }
+    s.note("${d.path}:${d.line}:${d.column}")
+    tui.Action.Redraw
 }
 
 /// First non-sub diagnostic at or after `start`.
@@ -350,26 +326,21 @@ priv fn next_jump_index(diags: Vec<fiveed.project.diagnostics.Diagnostic>, start
 
 /// `goto_next_jump` (from `space n j` in the editor): the next non-sub jump after the cursor.
 pub fn jump_next(mut s: fiveed.app.state.State) -> tui.Action {
-    let start = match current_index(s) {
-        .Some(i) => i + 1u64,
-        .None => 0u64,
+    let start = if current_index(s) is .Some(i) { i + 1u64 } else { 0u64 }
+    if next_jump_index(s.build.diagnostics.clone(), start) is .Some(ix) {
+        return follow(mut s, ix)
     }
-    match next_jump_index(s.build.diagnostics.clone(), start) {
-        .Some(ix) => follow(mut s, ix),
-        .None => {
-            s.note("No more jumps")
-            tui.Action.None
-        }
-    }
+    s.note("No more jumps")
+    tui.Action.None
 }
 
 /// `Return` (`if_read_only_goto_position`): the jump on the output row the
 /// panel is showing (`scroll`).
 pub fn jump_at_cursor(mut s: fiveed.app.state.State) -> tui.Action {
-    match s.build.diagnostic_at(s.build.scroll) {
-        .Some(ix) => follow(mut s, ix),
-        .None => tui.Action.None,
+    if s.build.diagnostic_at(s.build.scroll) is .Some(ix) {
+        return follow(mut s, ix)
     }
+    tui.Action.None
 }
 
 /// Panel-local key handling (`keys_file` passes unmatched keys here).
