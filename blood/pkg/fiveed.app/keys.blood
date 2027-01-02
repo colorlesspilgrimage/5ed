@@ -2169,15 +2169,20 @@ priv fn multi_paste_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> (b
     let plain = (mods & 251u8) == 0u8
     let changed = false
     if plain {
-        if name == "Up" {
-            m.count = if m.count > 1u64 { m.count - 1u64 } else { 1u64 }
-            changed = refresh_multi_paste(mut s, mut m)
-        } else if name == "Down" {
-            m.count = m.count + 1u64
-            changed = refresh_multi_paste(mut s, mut m)
-        } else if name == "R" {
-            m.old_to_new = !m.old_to_new
-            changed = refresh_multi_paste(mut s, mut m)
+        match name {
+            "Up" => {
+                m.count = if m.count > 1u64 { m.count - 1u64 } else { 1u64 }
+                changed = refresh_multi_paste(mut s, mut m)
+            }
+            "Down" => {
+                m.count = m.count + 1u64
+                changed = refresh_multi_paste(mut s, mut m)
+            }
+            "R" => {
+                m.old_to_new = !m.old_to_new
+                changed = refresh_multi_paste(mut s, mut m)
+            }
+            _ => (),
         }
     }
     s.multi_paste = Option.Some(m)

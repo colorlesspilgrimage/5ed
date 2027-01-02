@@ -905,28 +905,32 @@ pub fn submit_prompt(
         let path = fiveed.app.jumps.resolve(s, text.clone())
         let i = fiveed.app.state.State.active_index(s)
         let id = s.panels[i].id
-        if title == "Open file" || title == "Open file in other panel" {
-            let pane = if title == "Open file in other panel" {
-                fiveed.app.jumps.OPEN_OTHER
-            } else {
-                fiveed.app.jumps.OPEN_ACTIVE
+        match title {
+            "Open file" => {
+                fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                    paths: fiveed.app.jumps.single(path),
+                    pane: fiveed.app.jumps.OPEN_ACTIVE,
+                    line: 0u64,
+                    column: 0u64,
+                    jump: false,
+                    on_fail: "File not found".clone(),
+                })
             }
-            fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                paths: fiveed.app.jumps.single(path),
-                pane,
-                line: 0u64,
-                column: 0u64,
-                jump: false,
-                on_fail: "File not found".clone(),
-            })
-        } else if title == "Save as" {
-            s.file_save_as.push((id, path))
-        } else if title == "Rename file" {
-            s.file_renames.push((id, path))
-        } else if title == "Delete file" {
-            s.file_deletes.push(id)
-        } else if title == "Make directory" {
-            s.file_mkdirs.push(path)
+            "Open file in other panel" => {
+                fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
+                    paths: fiveed.app.jumps.single(path),
+                    pane: fiveed.app.jumps.OPEN_OTHER,
+                    line: 0u64,
+                    column: 0u64,
+                    jump: false,
+                    on_fail: "File not found".clone(),
+                })
+            }
+            "Save as" => s.file_save_as.push((id, path)),
+            "Rename file" => s.file_renames.push((id, path)),
+            "Delete file" => s.file_deletes.push(id),
+            "Make directory" => s.file_mkdirs.push(path),
+            _ => (),
         }
         return tui.Action.Redraw
     }

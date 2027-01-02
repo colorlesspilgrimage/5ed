@@ -1265,14 +1265,10 @@ priv fn menu_pressed(code: u32) -> str {
 }
 
 priv fn menu_run(mut s: fiveed.app.state.State, name: str) {
-    let code: u32 = if name == "space" {
-        32u32
-    } else if name == "Enter" {
-        terminal.KEY_ENTER
-    } else if name.len() > 0u64 {
-        name.byte(0u64).to_u32()
-    } else {
-        0u32
+    let code: u32 = match name {
+        "space" => 32u32,
+        "Enter" => terminal.KEY_ENTER,
+        _ => if name.len() > 0u64 { name.byte(0u64).to_u32() } else { 0u32 },
     }
     if code == 0u32 {
         return

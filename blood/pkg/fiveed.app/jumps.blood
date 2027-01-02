@@ -738,7 +738,7 @@ pub fn definition_at_cursor(mut s: fiveed.app.state.State) -> bool {
                     let syms = idx.symbols
                     let m = syms.len()
                     for k in 0..m {
-                        if target_pane.is_none() && same_bytes(syms[k].name.view_of(), name.view_of()) {
+                        if target_pane.is_none() && std.bytes.eq(syms[k].name.view_of(), name.view_of()) {
                             target_pane = Option.Some(j)
                             target_at = Option.Some(syms[k].offset)
                         }
@@ -765,20 +765,6 @@ pub fn definition_at_cursor(mut s: fiveed.app.state.State) -> bool {
         }
         .None => false,
     }
-}
-
-/// Byte-slice equality.
-pub fn same_bytes(a: [u8], b: [u8]) -> bool {
-    if a.len() != b.len() {
-        return false
-    }
-    let n = a.len()
-    for i in 0..n {
-        if a[i] != b[i] {
-            return false
-        }
-    }
-    true
 }
 
 /// One symbol hit built from an index: `(offset, kind)` in source order.
@@ -1178,16 +1164,9 @@ pub fn cpp_candidates(path: str) -> Vec<str> {
     out
 }
 
-/// Index of the last `.` in `name`, if any.
+/// Index of the last `.` in `name`, if any (a leading dot is ignored).
 priv fn last_dot(name: str) -> Option<u64> {
-    let n = name.len()
-    let found: Option<u64> = Option.None
-    for i in 0..n {
-        if name.byte(i) == '.' {
-            found = Option.Some(i)
-        }
-    }
-    match found {
+    match std.bytes.rfind_byte(name, 46u8) {
         .Some(d) => if d == 0u64 { Option.None } else { Option.Some(d) },
         .None => Option.None,
     }
