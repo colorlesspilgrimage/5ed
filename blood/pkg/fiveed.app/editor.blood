@@ -351,6 +351,13 @@ priv fn draw_pane_body(
         .Some(p) => p,
         .None => return,
     }
+    match fiveed.app.agent_panel.replay_frame_for(s, pane.id) {
+        .Some(frame) => {
+            draw_replay_body(s, mut v, content_w, body_h, pane, frame)
+            return
+        }
+        .None => (),
+    }
     let th = v.theme()
     let active = ix == fiveed.app.state.State.active_index(s)
     let notepad = s.mode is fiveed.app.state.EditMode.NotepadLike
@@ -576,5 +583,173 @@ pub fn draw_pane(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg
         for i in 0..count {
             draw_one(s, mut v, i, count)
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Follow playback rendering: struck-through removed text, fading new text,
+// the agent tag right of the cursor and the agent-glyph cursor.
+// ---------------------------------------------------------------------------
+
+/// Line byte ranges `(start, end)` of `img` (newline excluded; a trailing
+/// newline yields a final empty line).
+priv fn replay_lines(img: [u8]) -> Vec<(u64, u64)> {
+    let out = Vec.new<(u64, u64)>()
+    let n: u64 = img.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if img[i] == 10u8 {
+            out.push((start, i))
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    out.push((start, n))
+    out
+}
+
+/// `(row, byte column)` of byte `cursor` in `lines`.
+priv fn replay_cursor(lines: Vec<(u64, u64)>, cursor: u64) -> (u64, u64) {
+    let n = lines.len()
+    for i in 0..n {
+        let (st, en) = lines[i]
+        if cursor <= en || i + 1u64 == n {
+            let col: u64 = if cursor > st { cursor - st } else { 0u64 }
+            return (i, col)
+        }
+    }
+    (0u64, 0u64)
+}
+
+/// Draw one row of the replay image with strike-through, fade and the cursor
+/// glyph; the tag sits right-aligned near the right edge on `tag_row`.
+priv fn draw_replay_row(
+    mut v: tui.View<fiveed.app.state.Msg>,
+    th: tui.Theme,
+    line: str,
+    line_start: u64,
+    frame: fiveed.app.agent_panel.ReplayFrame,
+    cursor_col: u64,
+    is_cursor_row: bool,
+    is_tag_row: bool,
+    cols_avail: u64,
+    left: u64,
+) {
+    let tag_text: str = if is_tag_row && frame.tag.len() > 0u64 {
+        let t = std.text.with_capacity(frame.tag.len() + 8u64)
+        t.push("agent ")
+        t.push(fiveed.app.state.safe_text(frame.tag))
+        t
+    } else {
+        "".clone()
+    }
+    let tag_w: u64 = tag_text.len()
+    let tag_col: u64 = if tag_w > 0u64 && tag_w < cols_avail { cols_avail - tag_w } else { cols_avail }
+    let len: u64 = line.len()
+    let pos: u64 = 0u64
+    let col: u64 = 0u64
+    let view_end: u64 = left + cols_avail
+    let cursor_glyph: str = match frame.agent_kind {
+        .Claude => "✳".clone(),
+        .Codex => "▮".clone(),
+        .Other => " ".clone(),
+    }
+    let cursor_color = fiveed.app.agent_panel.agent_color(frame.agent_kind)
+    let mut_done: bool = false
+    v.rich { mut v =>
+        while pos < len && !mut_done {
+            let cl = std.text.cluster_bounded(line, pos, len)
+            let glyph = line[pos..cl.end].clone()
+            let w: u64 = if cl.width == 0u64 { 1u64 } else { cl.width }
+            if col + w > left && col < view_end {
+                if col >= tag_col {
+                    // The tag overlays the right edge of this row.
+                } else {
+                    let abs: u64 = line_start + pos
+                    let st = tui.Style {
+                        foreground: th.text.foreground,
+                        attributes: th.text.attributes,
+                    }
+                    if abs >= frame.struck_lo && abs < frame.struck_hi {
+                        st.strike = true
+                        st.foreground = th.danger.foreground
+                    }
+                    if abs >= frame.fade_lo && abs < frame.fade_hi {
+                        st.dim = true
+                    }
+                    let is_cur: bool = is_cursor_row && pos == cursor_col;
+                    if is_cur {
+                        v.span(cursor_glyph.clone(), tui.Style {
+                            foreground: if frame.agent_kind is .Other { th.text.foreground } else { cursor_color },
+                            background: if frame.agent_kind is .Other { th.text.foreground } else { ui.tokens.PackedColor.default() },
+                            bold: true,
+                            reverse: frame.agent_kind is .Other,
+                        })
+                    } else {
+                        v.span(glyph, st)
+                    }
+                }
+            }
+            pos = cl.end
+            col += w
+        }
+        // Cursor at end of line (or on an empty line).
+        if is_cursor_row && cursor_col >= len && col >= left && col < view_end {
+            if col < tag_col {
+                v.span(cursor_glyph, tui.Style {
+                    foreground: if frame.agent_kind is .Other { th.text.foreground } else { cursor_color },
+                    bold: true,
+                    reverse: frame.agent_kind is .Other,
+                })
+                col += 1u64
+            }
+        }
+        // Pad to the tag and draw it.
+        if tag_w > 0u64 && tag_w < cols_avail {
+            while col < tag_col {
+                v.span(" ", tui.Style { foreground: th.text.foreground, attributes: th.text.attributes })
+                col += 1u64
+            }
+            v.span(tag_text, tui.Style {
+                foreground: th.accent.foreground,
+                attributes: th.accent.attributes,
+                bold: true,
+            })
+        }
+    }
+}
+
+/// Draw the follow playback image instead of the buffer: scrolled to keep the
+/// cursor in view, with strike-through, fade, cursor glyph and agent tag.
+priv fn draw_replay_body(
+    s: fiveed.app.state.State,
+    mut v: tui.View<fiveed.app.state.Msg>,
+    content_w: u64,
+    body_h: u64,
+    pane: EditorPane,
+    frame: fiveed.app.agent_panel.ReplayFrame,
+) {
+    let th = v.theme()
+    let img: [u8] = frame.image.view_of()
+    let lines = replay_lines(img)
+    let (cursor_row, cursor_col) = replay_cursor(lines, frame.cursor)
+    let top: u64 = keep_visible(pane.top, cursor_row, body_h)
+    let wrap_on: bool = pane_wraps(s, pane)
+    let cols_avail: u64 = if content_w > 0u64 { content_w } else { 1u64 }
+    let left: u64 = if wrap_on { 0u64 } else { keep_visible(pane.left, cursor_col, cols_avail) }
+    let tag_row: u64 = if cursor_row > top { cursor_row - 1u64 } else { cursor_row }
+    let n = lines.len()
+    let r: u64 = top
+    while r < n && r < top + body_h {
+        let (st, en) = lines[r]
+        let raw = std.text.from_utf8_lossy(img[st..en])
+        let clean = fiveed.app.state.safe_text(raw)
+        let is_cur: bool = r == cursor_row
+        let is_tag: bool = r == tag_row && frame.tag.len() > 0u64
+        draw_replay_row(
+            mut v, th, clean, st, frame, cursor_col, is_cur, is_tag, cols_avail, left,
+        )
+        r += 1u64
     }
 }

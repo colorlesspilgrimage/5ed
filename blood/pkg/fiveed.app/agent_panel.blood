@@ -26,6 +26,38 @@ pub enum AgentStatus {
 
 /// At most this many agent panes exist at once.
 pub const MAX_AGENT_PANES: u64 = 8u64
+/// Most touched files one pane opens.
+pub const MAX_TOUCHED: u64 = 32u64
+/// An agent that printed nothing for this long is idle (dim dot).
+pub const IDLE_NS: u64 = 1_500_000_000u64
+/// Fade-in time of one new character during follow playback.
+pub const FADE_NS: u64 = 166_666_667u64
+/// New characters per second during follow playback.
+pub const NEW_RATE: u64 = 80u64
+/// Removed characters per second during follow playback.
+pub const REMOVE_RATE: u64 = 120u64
+/// Cap on the new-text phase of follow playback.
+pub const MAX_NEW_NS: u64 = 3_000_000_000u64
+/// Cap on the removed-text phase of follow playback.
+pub const MAX_REMOVED_NS: u64 = 2_000_000_000u64
+/// Animation tick interval (60 Hz) for `next_deadline`.
+pub const TICK_NS: u64 = 16_666_667u64
+
+/// A selected column span on one visible row of an agent pane.
+@derive(Copy, Eq, Show)
+pub struct SelSpan {
+    pub row: u16,
+    pub first: u16,
+    pub last: u16,
+}
+
+/// Which agent family a pane belongs to, by name then command.
+@derive(Copy, Eq, Show)
+pub enum AgentKind {
+    Claude,
+    Codex,
+    Other,
+}
 
 /// One agent pane: name, program, size, status, scroll and the rendered rows.
 pub struct AgentPane {
@@ -44,6 +76,12 @@ pub struct AgentPane {
     pub cursor_col: u16 = 0u16,
     /// Whether the program shows the cursor.
     pub cursor_visible: bool = false,
+    /// Monotonic ns of the last output read (`0` = never printed).
+    pub last_output_ns: u64 = 0u64,
+    /// Whether the emulator is on the alternate screen (full-screen program).
+    pub alt_screen: bool = false,
+    /// Selected column spans of the visible rows, for reverse-video drawing.
+    pub sel_rows: Vec<SelSpan>,
 }
 
 /// Agent panel state: open flag, active pane, panes and the configured agents.
@@ -52,6 +90,56 @@ pub struct AgentPanelState {
     pub active: Option<u64>,
     pub panes: Vec<AgentPane>,
     pub configured: Vec<fiveed.agentterm.Agent>,
+    /// Global follow mode (`agent_follow_edits` starts it on).
+    pub follow: bool,
+    /// Config was read into `follow` (once, lazily by draw/tick).
+    pub follow_initialized: bool,
+    /// Touched files opened without taking a panel (a buffer registry).
+    pub touched_buffers: Vec<fiveed.app.editor.EditorPane>,
+    /// Follow playback of the last agent change, if any.
+    pub replay: Option<FollowReplay>,
+    /// Monotonic ns of the last animation tick (`0` = never ticked).
+    pub clock_ns: u64,
+    /// Id of the editor panel used last (follow destination).
+    pub last_editor_id: u64,
+}
+
+/// The contiguous difference between an old and a new file image.
+@derive(Eq, Show)
+pub struct ReplayDiff {
+    pub prefix: u64,
+    pub removed: u64,
+    pub inserted: u64,
+    pub line_mode: bool,
+}
+
+/// One follow playback: the old image, the new image and the change between.
+pub struct FollowReplay {
+    pub pane_id: u64,
+    pub file: str,
+    pub agent: str,
+    pub old: Vec<u8>,
+    pub new: Vec<u8>,
+    pub prefix: u64,
+    pub removed: u64,
+    pub inserted: u64,
+    pub line_mode: bool,
+    pub started_ns: u64,
+}
+
+/// A pure frame of the follow playback at one instant.
+pub struct ReplayFrame {
+    pub image: Vec<u8>,
+    pub cursor: u64,
+    pub struck_lo: u64,
+    pub struck_hi: u64,
+    pub fade_lo: u64,
+    pub fade_hi: u64,
+    pub tag: str,
+    pub agent_kind: AgentKind,
+    pub done: bool,
+    pub elapsed_ns: u64,
+    pub total_ns: u64,
 }
 
 /// A closed agent panel with no panes.
@@ -61,6 +149,12 @@ pub fn AgentPanelState.new() -> AgentPanelState {
         active: Option.None,
         panes: Vec.new<AgentPane>(),
         configured: Vec.new<fiveed.agentterm.Agent>(),
+        follow: false,
+        follow_initialized: false,
+        touched_buffers: Vec.new<fiveed.app.editor.EditorPane>(),
+        replay: Option.None,
+        clock_ns: 0u64,
+        last_editor_id: 0u64,
     }
 }
 
@@ -119,6 +213,9 @@ pub fn AgentPanelState.open_pane(mut s: AgentPanelState, name: str) -> Option<u6
         cursor_row: 0u16,
         cursor_col: 0u16,
         cursor_visible: false,
+        last_output_ns: 0u64,
+        alt_screen: false,
+        sel_rows: Vec.new<SelSpan>(),
     })
     s.open = true
     s.active = Option.Some(n)
@@ -208,24 +305,77 @@ priv fn cell_split(s: str, col: u64) -> (str, str, str) {
     (before, cell, after)
 }
 
+/// Whether a selection span covers cell column `col` on `row`.
+priv fn selected_at(p: AgentPane, row: u16, col: u64) -> bool {
+    let n = p.sel_rows.len()
+    for k in 0..n {
+        let s = p.sel_rows[k]
+        if s.row == row && col >= s.first.to_u64() && col <= s.last.to_u64() {
+            return true
+        }
+    }
+    false
+}
+
+/// Rightmost selected column on `row` plus one, or 0.
+priv fn selected_end(p: AgentPane, row: u16) -> u64 {
+    let out: u64 = 0u64
+    let n = p.sel_rows.len()
+    for k in 0..n {
+        let s = p.sel_rows[k]
+        if s.row == row {
+            let e: u64 = s.last.to_u64() + 1u64
+            if e > out {
+                out = e
+            }
+        }
+    }
+    out
+}
+
+/// Draw one agent row with reverse-video selection spans and the input cursor.
+priv fn draw_row(mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane, row: u16, raw: str) {
+    let clean: str = fiveed.app.state.safe_text(raw)
+    let line: str = clean
+    let show_cursor: bool = (p.status is .Running) && p.cursor_visible && p.scroll == 0u64
+        && row.to_u64() == p.cursor_row.to_u64()
+    let ccol: u64 = p.cursor_col.to_u64()
+    let sel_end: u64 = selected_end(p, row)
+    let has_sel: bool = sel_end > 0u64
+    if !show_cursor && !has_sel {
+        v.text_untrusted(line, tui.TextOptions {})
+        return
+    }
+    let len: u64 = line.len()
+    let pos: u64 = 0u64
+    let col: u64 = 0u64
+    v.rich { mut v =>
+        while pos < len {
+            let cl = std.text.cluster_bounded(line, pos, len)
+            let glyph = line[pos..cl.end].clone()
+            let w: u64 = if cl.width == 0u64 { 1u64 } else { cl.width }
+            let sel: bool = selected_at(p, row, col)
+            let cur: bool = show_cursor && ccol >= col && ccol < col + w
+            let st = tui.Style { reverse: sel || cur, bold: cur }
+            v.span(glyph, st)
+            pos = cl.end
+            col += w
+        }
+        let pad_to: u64 = if show_cursor && ccol + 1u64 > sel_end { ccol + 1u64 } else { sel_end }
+        while col < pad_to {
+            let sel: bool = selected_at(p, row, col)
+            let cur: bool = show_cursor && col == ccol
+            v.span(" ", tui.Style { reverse: sel || cur, bold: cur })
+            col += 1u64
+        }
+    }
+}
+
 /// Draw one pane's rows and footer into the panel body.
 priv fn draw_pane(mut v: tui.View<fiveed.app.state.Msg>, p: AgentPane) {
     let n = p.lines.len()
-    let show_cursor: bool = (p.status is .Running) && p.cursor_visible && p.scroll == 0u64
-    let crow: u64 = p.cursor_row.to_u64()
-    let ccol: u64 = p.cursor_col.to_u64()
     for i in 0..n {
-        let line = p.lines[i]
-        if show_cursor && i == crow {
-            let (before, cell, after) = cell_split(line, ccol)
-            v.rich(tui.TextOptions { width: .Fill, height: .fixed(1) }) { v =>
-                v.span(before, tui.Style {})
-                v.span(cell, tui.Style { reverse: true, bold: true })
-                v.span(after, tui.Style {})
-            }
-        } else {
-            v.text_untrusted(line, tui.TextOptions {})
-        }
+        draw_row(mut v, p, i.to_u16(), p.lines[i])
     }
     v.text_untrusted(status_line(p), tui.TextOptions { dim: true })
 }
@@ -295,8 +445,9 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
             let shift: bool = (mods & terminal.MOD_SHIFT) != 0u8
             let lower: u32 = if code >= 65u32 && code <= 90u32 { code + 32u32 } else { code }
             if ctrl && shift && lower == 102u32 {
-                // Control+Shift+F: follow toggle.
-                s.agents.panes[ix].follow = !s.agents.panes[ix].follow
+                // Control+Shift+F: follow toggle (global, synced to the pane footer).
+                ensure_config(mut s)
+                toggle_follow(mut s)
                 return tui.Action.Redraw
             }
             if ctrl && shift && lower == 119u32 {
@@ -357,5 +508,600 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
             tui.Action.None
         }
         _ => tui.Action.None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Follow mode, agent kinds and status-bar dots
+// ---------------------------------------------------------------------------
+
+/// Read `agent_follow_edits` into the global follow flag once.
+pub fn ensure_config(mut s: fiveed.app.state.State) {
+    if !s.agents.follow_initialized {
+        let on: bool = s.config.flag("agent_follow_edits", false)
+        s.agents.follow = on
+        s.agents.follow_initialized = true
+        let n = s.agents.panes.len()
+        for i in 0..n {
+            s.agents.panes[i].follow = on
+        }
+    }
+}
+
+/// Set follow mode on or off and keep the pane footers in step.
+pub fn set_follow(mut s: fiveed.app.state.State, on: bool) {
+    s.agents.follow = on
+    let n = s.agents.panes.len()
+    for i in 0..n {
+        s.agents.panes[i].follow = on
+    }
+    if !on {
+        s.agents.replay = Option.None
+    }
+}
+
+/// Toggle follow mode (Control+Shift+F).
+pub fn toggle_follow(mut s: fiveed.app.state.State) {
+    set_follow(mut s, !s.agents.follow)
+}
+
+/// A key or click in an editor panel turns follow off and says so.
+pub fn note_editor_input(mut s: fiveed.app.state.State) -> bool {
+    if s.agents.follow {
+        set_follow(mut s, false)
+        fiveed.app.state.State.note(mut s, "Follow mode off")
+        true
+    } else {
+        false
+    }
+}
+
+/// Remember the last-used editor panel (follow destination).
+pub fn note_editor_used(mut s: AgentPanelState, id: u64) {
+    s.last_editor_id = id
+}
+
+/// Which agent family a pane belongs to: name first, then command.
+pub fn agent_kind(name: str, command: str) -> AgentKind {
+    if std.text.contains(name, "claude") || std.text.contains(name, "Claude") {
+        AgentKind.Claude
+    } else if std.text.contains(name, "codex") || std.text.contains(name, "Codex") {
+        AgentKind.Codex
+    } else if std.text.contains(command, "claude") || std.text.contains(command, "Claude") {
+        AgentKind.Claude
+    } else if std.text.contains(command, "codex") || std.text.contains(command, "Codex") {
+        AgentKind.Codex
+    } else {
+        AgentKind.Other
+    }
+}
+
+/// Dot colour of an agent: orange Claude, light Codex, blue other.
+pub fn agent_color(k: AgentKind) -> ui.tokens.PackedColor {
+    match k {
+        .Claude => ui.tokens.PackedColor.rgb(255u8, 154u8, 60u8),
+        .Codex => ui.tokens.PackedColor.rgb(232u8, 232u8, 232u8),
+        .Other => ui.tokens.PackedColor.rgb(90u8, 156u8, 255u8),
+    }
+}
+
+/// Whether pane `p` is printing: running and printed within the last 1.5 s.
+pub fn pane_working(p: AgentPane, now_ns: u64) -> bool {
+    if !(p.status is .Running) || now_ns == 0u64 || p.last_output_ns == 0u64 {
+        return false
+    }
+    now_ns >= p.last_output_ns && now_ns - p.last_output_ns < IDLE_NS
+}
+
+/// One status-bar segment (a coloured dot, a label, or both).
+pub struct StatusSegment {
+    pub text: str,
+    pub color: ui.tokens.PackedColor,
+    pub dim: bool,
+    pub bold: bool,
+}
+
+/// Status-bar segments: `● Follow` when follow is on, then every running agent
+/// with its coloured dot (`working` while printing, dim after 1.5 s idle).
+/// Names that do not fit in `max_width` cells are left out.
+pub fn status_segments(s: AgentPanelState, max_width: u64, now_ns: u64) -> Vec<StatusSegment> {
+    let out: Vec<StatusSegment> = Vec.new<StatusSegment>()
+    let used: u64 = 0u64
+    if s.follow {
+        if used + 8u64 <= max_width {
+            out.push(StatusSegment {
+                text: "● Follow".clone(),
+                color: ui.tokens.PackedColor.default(),
+                dim: false,
+                bold: true,
+            })
+            used += 8u64
+        }
+    }
+    let n = s.panes.len()
+    for i in 0..n {
+        let p = s.panes[i]
+        if !(p.status is .Running) {
+            continue
+        }
+        let working: bool = pane_working(p, now_ns)
+        let name_w: u64 = p.name.len()
+        let label_w: u64 = name_w + if working { 8u64 } else { 0u64 }
+        // " ● name" / " ● name working"
+        let seg_w: u64 = 3u64 + label_w
+        if used + seg_w > max_width {
+            continue
+        }
+        let kind: AgentKind = agent_kind(p.name, p.program)
+        out.push(StatusSegment {
+            text: " ●".clone(),
+            color: agent_color(kind),
+            dim: !working,
+            bold: false,
+        })
+        let label = std.text.with_capacity(name_w + 16u64)
+        label.push(" ")
+        label.push(p.name)
+        if working {
+            label.push(" working")
+        }
+        out.push(StatusSegment {
+            text: label,
+            color: ui.tokens.PackedColor.default(),
+            dim: !working,
+            bold: working,
+        })
+        used += seg_w
+    }
+    out
+}
+
+/// Plain text of `status_segments` (for tests and narrow-width checks).
+pub fn status_prefix(s: AgentPanelState, max_width: u64, now_ns: u64) -> str {
+    let segs = status_segments(s, max_width, now_ns)
+    let out = std.text.with_capacity(64u64)
+    for i in 0..segs.len() {
+        out.push(segs[i].text)
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Follow playback (pure diff, frame and timing)
+// ---------------------------------------------------------------------------
+
+/// Common prefix, removed bytes, inserted bytes and whether the change is whole
+/// lines only. `None` when nothing changed or the images are too large to play.
+pub fn replay_diff(old: [u8], new: [u8]) -> Option<ReplayDiff> {
+    if old.len() > 1_048_576u64 || new.len() > 1_048_576u64 || old.len() + new.len() > 65_536u64 {
+        return Option.None
+    }
+    let max: u64 = if old.len() < new.len() { old.len() } else { new.len() }
+    let p: u64 = 0u64
+    while p < max && old[p] == new[p] {
+        p += 1u64
+    }
+    let suffix: u64 = 0u64
+    while suffix < old.len() - p && suffix < new.len() - p
+        && old[old.len() - 1u64 - suffix] == new[new.len() - 1u64 - suffix] {
+        suffix += 1u64
+    }
+    let removed: u64 = old.len() - p - suffix
+    let inserted: u64 = new.len() - p - suffix
+    if removed == 0u64 && inserted == 0u64 {
+        return Option.None
+    }
+    let line_mode: bool = if removed > 0u64 && inserted == 0u64 {
+        whole_lines(old, p, removed)
+    } else if inserted > 0u64 && removed == 0u64 {
+        whole_lines(new, p, inserted)
+    } else {
+        false
+    }
+    Option.Some(ReplayDiff { prefix: p, removed, inserted, line_mode })
+}
+
+/// Whether `data[start..start+len]` starts and ends at a line boundary.
+priv fn whole_lines(data: [u8], start: u64, len: u64) -> bool {
+    let at_start: bool = start == 0u64 || data[start - 1u64] == 10u8
+    let end: u64 = start + len
+    let at_end: bool = end == data.len() || data[end - 1u64] == 10u8
+    at_start && at_end
+}
+
+/// Total playback duration: erase phase plus typing phase, each capped.
+pub fn replay_total_ns(r: FollowReplay) -> u64 {
+    let erase: u64 = (r.removed * 1_000_000_000u64) / REMOVE_RATE
+    let type: u64 = (r.inserted * 1_000_000_000u64) / NEW_RATE
+    let e: u64 = if erase > MAX_REMOVED_NS { MAX_REMOVED_NS } else { erase }
+    let t: u64 = if type > MAX_NEW_NS { MAX_NEW_NS } else { type }
+    e + t
+}
+
+/// Snap progress `k` down to a whole-line boundary (line-by-line playback).
+priv fn snap_removed(data: [u8], start: u64, len: u64, k_in: u64) -> u64 {
+    let k: u64 = if k_in > len { len } else { k_in }
+    if k == 0u64 || k >= len {
+        return k
+    }
+    let out = k
+    while out > 0u64 && out < len && data[start + len - out - 1u64] != 10u8 {
+        out -= 1u64
+    }
+    out
+}
+
+priv fn snap_inserted(data: [u8], start: u64, len: u64, k_in: u64) -> u64 {
+    let k: u64 = if k_in > len { len } else { k_in }
+    if k == 0u64 || k >= len {
+        return k
+    }
+    let out = k
+    while out > 0u64 && out < len && data[start + out - 1u64] != 10u8 {
+        out -= 1u64
+    }
+    out
+}
+
+/// The final frame (no animation, no tag).
+priv fn final_frame(r: FollowReplay) -> ReplayFrame {
+    ReplayFrame {
+        image: r.new.clone(),
+        cursor: r.prefix + r.inserted,
+        struck_lo: 0u64,
+        struck_hi: 0u64,
+        fade_lo: 0u64,
+        fade_hi: 0u64,
+        tag: "".clone(),
+        agent_kind: agent_kind(r.agent, ""),
+        done: true,
+        elapsed_ns: replay_total_ns(r),
+        total_ns: replay_total_ns(r),
+    }
+}
+
+/// Pure frame of `r` at monotonic time `now_ns`. `now_ns == 0` (never ticked)
+/// renders the final frame so the animation degrades gracefully.
+pub fn replay_frame(r: FollowReplay, now_ns: u64) -> ReplayFrame {
+    let total: u64 = replay_total_ns(r)
+    if now_ns == 0u64 || r.started_ns == 0u64 {
+        return final_frame(r)
+    }
+    let elapsed: u64 = if now_ns > r.started_ns { now_ns - r.started_ns } else { 0u64 }
+    if elapsed >= total {
+        return final_frame(r)
+    }
+    let old_b: [u8] = r.old.view_of()
+    let new_b: [u8] = r.new.view_of()
+    let erase: u64 = (r.removed * 1_000_000_000u64) / REMOVE_RATE
+    let erase_ns: u64 = if erase > MAX_REMOVED_NS { MAX_REMOVED_NS } else { erase }
+    let type_ns: u64 = total - erase_ns
+    let kind: AgentKind = agent_kind(r.agent, "")
+    if elapsed < erase_ns {
+        let per: u64 = if r.removed > 0u64 { erase_ns / r.removed } else { 0u64 }
+        let k: u64 = if per == 0u64 { r.removed } else { elapsed / per }
+        if k > r.removed { k = r.removed }
+        if r.line_mode {
+            k = snap_removed(old_b, r.prefix, r.removed, k)
+        }
+        // Image: old without the last `k` removed bytes; the rest is struck.
+        let remain: u64 = r.removed - k
+        let img: Vec<u8> = Vec.new<u8>()
+        img.push_bytes(old_b[0u64..r.prefix + remain])
+        img.push_bytes(old_b[r.prefix + r.removed..old_b.len()])
+        ReplayFrame {
+            image: img,
+            cursor: r.prefix + remain,
+            struck_lo: r.prefix,
+            struck_hi: r.prefix + remain,
+            fade_lo: 0u64,
+            fade_hi: 0u64,
+            tag: r.agent.clone(),
+            agent_kind: kind,
+            done: false,
+            elapsed_ns: elapsed,
+            total_ns: total,
+        }
+    } else {
+        let t: u64 = elapsed - erase_ns
+        let per: u64 = if r.inserted > 0u64 { type_ns / r.inserted } else { 0u64 }
+        let k: u64 = if per == 0u64 { r.inserted } else { t / per }
+        if k > r.inserted { k = r.inserted }
+        if r.line_mode {
+            k = snap_inserted(new_b, r.prefix, r.inserted, k)
+        }
+        let img: Vec<u8> = Vec.new<u8>()
+        img.push_bytes(new_b[0u64..r.prefix + k])
+        img.push_bytes(old_b[r.prefix + r.removed..old_b.len()])
+        // Newly shown characters fade in over FADE_NS.
+        let fade_lo: u64 = if r.inserted == 0u64 || per == 0u64 {
+            r.prefix + k
+        } else if t <= FADE_NS {
+            r.prefix
+        } else {
+            let first: u64 = (t - FADE_NS) / per
+            r.prefix + if first > k { k } else { first }
+        };
+        ReplayFrame {
+            image: img,
+            cursor: r.prefix + k,
+            struck_lo: 0u64,
+            struck_hi: 0u64,
+            fade_lo,
+            fade_hi: r.prefix + k,
+            tag: r.agent.clone(),
+            agent_kind: kind,
+            done: false,
+            elapsed_ns: elapsed,
+            total_ns: total,
+        }
+    }
+}
+
+/// Start follow playback for `file` if the change can be played.
+pub fn start_replay(
+    mut s: AgentPanelState,
+    pane_id: u64,
+    file: str,
+    old: [u8],
+    new: [u8],
+    agent: str,
+    now_ns: u64,
+) -> bool {
+    let d: ReplayDiff = match replay_diff(old, new) {
+        .Some(d) => d,
+        .None => return false,
+    }
+    let oldv: Vec<u8> = Vec.new<u8>()
+    oldv.push_bytes(old)
+    let newv: Vec<u8> = Vec.new<u8>()
+    newv.push_bytes(new)
+    s.replay = Option.Some(FollowReplay {
+        pane_id,
+        file: file.clone(),
+        agent: agent.clone(),
+        old: oldv,
+        new: newv,
+        prefix: d.prefix,
+        removed: d.removed,
+        inserted: d.inserted,
+        line_mode: d.line_mode,
+        started_ns: now_ns,
+    })
+    s.clock_ns = now_ns
+    true
+}
+
+/// Index of the last-used editor panel, falling back to the active one.
+pub fn follow_destination(st: fiveed.app.state.State) -> Option<u64> {
+    let n = st.panels.len()
+    if n == 0u64 {
+        return Option.None
+    }
+    if st.agents.last_editor_id != 0u64 {
+        for i in 0..n {
+            if st.panels[i].id == st.agents.last_editor_id {
+                return Option.Some(i)
+            }
+        }
+    }
+    Option.Some(fiveed.app.state.State.active_index(st))
+}
+
+/// The file's base name.
+priv fn base_name(path: str) -> str {
+    let n: u64 = path.len()
+    let i: u64 = n
+    while i > 0u64 {
+        let b: u8 = path.byte(i - 1u64)
+        if b == 47u8 {
+            return path[i..n].clone()
+        }
+        i -= 1u64
+    }
+    path.clone()
+}
+
+/// Guess which agent wrote `path`: one whose pane shows its name, else one
+/// whose configured cwd holds the file, else the one that printed last.
+pub fn guess_agent(st: fiveed.app.state.State, path: str) -> str {
+    let base: str = base_name(path)
+    let n = st.agents.panes.len()
+    let best: u64 = 0u64
+    let best_name: str = "".clone()
+    let mut_ok: bool = false
+    if base.len() > 0u64 {
+        for i in 0..n {
+            let p = st.agents.panes[i]
+            let m = p.lines.len()
+            for k in 0..m {
+                if std.text.contains(p.lines[k], base) {
+                    if !mut_ok || p.last_output_ns >= best {
+                        mut_ok = true
+                        best = p.last_output_ns
+                        best_name = p.name.clone()
+                    }
+                    break
+                }
+            }
+        }
+    }
+    if mut_ok {
+        return best_name
+    }
+    let c = st.agents.configured.len()
+    for i in 0..c {
+        let a = st.agents.configured[i]
+        if a.cwd.len() > 0u64 && std.text.contains(path, a.cwd) {
+            return a.name.clone()
+        }
+    }
+    // Tie-break: the pane that printed last.
+    let newest: u64 = 0u64
+    let newest_name: str = "".clone()
+    let any: bool = false
+    for i in 0..n {
+        let p = st.agents.panes[i]
+        if !any || p.last_output_ns > newest {
+            any = true
+            newest = p.last_output_ns
+            newest_name = p.name.clone()
+        }
+    }
+    newest_name
+}
+
+/// Start follow playback on editor panel `ix` after a disk reload if follow is
+/// on. `old` and `new` are the buffer bytes before and after the change.
+pub fn follow_on_reload(
+    mut st: fiveed.app.state.State,
+    ix: u64,
+    old: [u8],
+    new: [u8],
+    now_ns: u64,
+) -> bool {
+    ensure_config(mut st)
+    if !st.agents.follow || ix >= st.panels.len() {
+        return false
+    }
+    let id: u64 = st.panels[ix].id
+    if st.agents.last_editor_id == 0u64 {
+        st.agents.last_editor_id = id
+    }
+    let file: str = match st.panels[ix].doc.path() {
+        .Some(p) => p,
+        .None => "".clone(),
+    }
+    let agent: str = guess_agent(st, file)
+    let dest: u64 = follow_destination(st) ?? ix
+    let dest_id: u64 = st.panels[dest].id
+    start_replay(mut st.agents, dest_id, file, old, new, agent, now_ns)
+}
+
+/// Show a newly opened touched buffer in the follow destination (new files are
+/// not animated). Returns whether it was shown.
+pub fn show_touched(mut st: fiveed.app.state.State, path: str) -> bool {
+    ensure_config(mut st)
+    if !st.agents.follow {
+        return false
+    }
+    let dest: u64 = follow_destination(st) ?? 0u64
+    if dest >= st.panels.len() {
+        return false
+    }
+    let n = st.agents.touched_buffers.len()
+    let found: Option<u64> = Option.None
+    for i in 0..n {
+        match st.agents.touched_buffers[i].doc.path() {
+            .Some(p) => {
+                if p == path {
+                    found = Option.Some(i)
+                }
+            }
+            .None => (),
+        }
+    }
+    let bi: u64 = match found {
+        .Some(i) => i,
+        .None => return false,
+    }
+    let buf: fiveed.app.editor.EditorPane = try {
+        st.agents.touched_buffers.remove(bi)?
+    } catch {
+        std.NotFound { .. } => return false,
+    }
+    let old: fiveed.app.editor.EditorPane = try {
+        st.panels.remove(dest)?
+    } catch {
+        std.NotFound { .. } => return false,
+    }
+    if old.doc.path() is .Some(_) {
+        st.agents.touched_buffers.push(old)
+    }
+    let inserted: bool = try {
+        st.panels.insert(dest, buf)?
+        true
+    } catch {
+        std.NotFound { .. } => false,
+    }
+    if !inserted {
+        return false
+    }
+    st.agents.replay = Option.None
+    st.agents.last_editor_id = st.panels[dest].id
+    true
+}
+
+/// Frame to draw instead of the buffer for pane `pane_id`, if follow playback
+/// targets it.
+pub fn replay_frame_for(st: fiveed.app.state.State, pane_id: u64) -> Option<ReplayFrame> {
+    match st.agents.replay {
+        .Some(r) => {
+            if r.pane_id != pane_id {
+                return Option.None
+            }
+            match st.panels.get_view(fiveed.app.state.State.active_index(st)) {
+                .Some(_) => (),
+                .None => (),
+            }
+            // Only show on the pane that holds the file (or a scratch pane when
+            // the replay came from a buffer without a path).
+            let n = st.panels.len()
+            for i in 0..n {
+                let p = st.panels[i]
+                if p.id == pane_id {
+                    if r.file.len() == 0u64 {
+                        return Option.Some(replay_frame(r, st.agents.clock_ns))
+                    }
+                    match p.doc.path() {
+                        .Some(path) => {
+                            if path == r.file {
+                                return Option.Some(replay_frame(r, st.agents.clock_ns))
+                            }
+                        }
+                        .None => return Option.Some(replay_frame(r, st.agents.clock_ns)),
+                    }
+                }
+            }
+            Option.None
+        }
+        .None => Option.None,
+    }
+}
+
+/// Advance the follow animation clock; clears a finished replay. Returns
+/// whether the caller should redraw.
+pub fn advance(mut s: AgentPanelState, now_ns: u64) -> bool {
+    s.clock_ns = now_ns
+    match s.replay {
+        .Some(r) => {
+            if now_ns != 0u64 && r.started_ns != 0u64 && now_ns >= r.started_ns + replay_total_ns(r) {
+                s.replay = Option.None
+                return true
+            }
+            true
+        }
+        .None => false,
+    }
+}
+
+/// Run-loop tick: read config once and advance follow playback. The integrator
+/// calls this each loop turn (and after `next_deadline` wakes).
+pub fn tick(mut st: fiveed.app.state.State, now_ns: u64) -> bool {
+    ensure_config(mut st)
+    advance(mut st.agents, now_ns)
+}
+
+/// Next animation deadline (absolute monotonic ns) while follow playback runs.
+pub fn next_deadline(st: fiveed.app.state.State, now_ns: u64) -> Option<u64> {
+    match st.agents.replay {
+        .Some(r) => {
+            if now_ns == 0u64 || r.started_ns == 0u64 || now_ns < r.started_ns + replay_total_ns(r) {
+                Option.Some(now_ns + TICK_NS)
+            } else {
+                Option.None
+            }
+        }
+        .None => Option.None,
     }
 }
