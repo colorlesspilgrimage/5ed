@@ -229,40 +229,43 @@ priv fn matcher_matches(m: Matcher, name: str) -> bool {
 }
 
 priv fn get_value(c: fiveed.config.parse.Config, key: str) -> Option<fiveed.config.parse.Value> {
-    match c.get(key) {
-        .Some(v) => Option.Some(v.to_owned()),
-        .None => Option.None,
+    if c.get(key) is .Some(v) {
+        Option.Some(v.to_owned())
+    } else {
+        Option.None
     }
 }
 
 priv fn opt_field(value: Option<fiveed.config.parse.Value>, key: str) -> Option<fiveed.config.parse.Value> {
-    match value {
-        .Some(v) => v.field(key),
-        .None => Option.None,
+    if value is .Some(v) {
+        v.field(key)
+    } else {
+        Option.None
     }
 }
 
 priv fn field_string(value: fiveed.config.parse.Value, key: str) -> Option<str> {
-    match value.field(key) {
-        .Some(field) => match field.string() {
-            .Some(s) => Option.Some(s.to_owned()),
-            .None => Option.None,
-        },
-        .None => Option.None,
+    if value.field(key) is .Some(field) {
+        if field.string() is .Some(s) {
+            return Option.Some(s.to_owned())
+        }
     }
+    Option.None
 }
 
 priv fn opt_string(value: Option<fiveed.config.parse.Value>, key: str) -> Option<str> {
-    match value {
-        .Some(v) => field_string(v, key),
-        .None => Option.None,
+    if value is .Some(v) {
+        field_string(v, key)
+    } else {
+        Option.None
     }
 }
 
 priv fn members(value: Option<fiveed.config.parse.Value>) -> Vec<(Option<str>, fiveed.config.parse.Value)> {
-    match value {
-        .Some(v) => v.members(),
-        .None => Vec.new<(Option<str>, fiveed.config.parse.Value)>(),
+    if value is .Some(v) {
+        v.members()
+    } else {
+        Vec.new<(Option<str>, fiveed.config.parse.Value)>()
     }
 }
 
@@ -526,11 +529,10 @@ pub fn Project.reprint(
     p: Project,
 ) -> str needs { ProjectSys } fails { ProjectError } {
     let path: str = Project.path(p)
-    match untrusted_reason(path) {
-        .Some(reason) => fail ProjectError.PermissionDenied {
+    if untrusted_reason(path) is .Some(reason) {
+        fail ProjectError.PermissionDenied {
             message: "Not rewriting ${path}: ${reason}."
-        },
-        .None => {}
+        }
     }
     let source: str = read_source(path)?
     if source != p.source {
@@ -739,11 +741,10 @@ pub fn untrusted_reason(path: str) -> Option<str> needs { ProjectSys } {
 
 /// Refuse `path` when it is untrusted, with the Rust message shape.
 pub fn trusted(path: str) -> () needs { ProjectSys } fails { ProjectError } {
-    match untrusted_reason(path) {
-        .None => (),
-        .Some(reason) => fail ProjectError.PermissionDenied {
+    if untrusted_reason(path) is .Some(reason) {
+        fail ProjectError.PermissionDenied {
             message: "Ignoring untrusted file ${path}: ${reason}"
-        },
+        }
     }
 }
 
@@ -781,15 +782,13 @@ pub fn discover(
         } catch {
             _ => Option.None
         }
-        match parent {
-            .Some(next) => {
-                if next == dir {
-                    return Option.None
-                }
-                dir = next
-            }
-            .None => return Option.None,
+        let .Some(next) = parent else {
+            return Option.None
         }
+        if next == dir {
+            return Option.None
+        }
+        dir = next
     }
     Option.None
 }
