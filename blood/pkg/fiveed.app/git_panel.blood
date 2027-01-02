@@ -63,6 +63,12 @@ pub struct GitPanelState {
     pub filter: str,
     pub snapshot: Option<fiveed.git.model.Snapshot>,
     pub preview: Option<fiveed.git.model.Preview>,
+    /// The row item `preview`/`preview_lines` (or the in-flight preview read)
+    /// belong to; cleared whenever the selection changes.
+    pub preview_item: Option<fiveed.git.model.Item>,
+    /// The selection changed and `drain_pending` still has to read the
+    /// selected row's preview.
+    pub preview_pending: bool,
     pub preview_staged: bool,
     pub preview_lines: Vec<str>,
     pub error: str,
@@ -124,6 +130,8 @@ pub fn GitPanelState.new() -> GitPanelState {
         filter: "".clone(),
         snapshot: Option.None,
         preview: Option.None,
+        preview_item: Option.None,
+        preview_pending: false,
         preview_staged: false,
         preview_lines: Vec.new<str>(),
         error: "".clone(),
@@ -160,6 +168,8 @@ pub fn GitPanelState.open_panel(mut s: GitPanelState) {
     s.error = "".clone()
     s.snapshot = Option.None
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.scroll = 0u64
 }
@@ -169,6 +179,8 @@ pub fn GitPanelState.close(mut s: GitPanelState) {
     s.open = false
     s.snapshot = Option.None
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.error = "".clone()
     s.loading = false
@@ -206,6 +218,8 @@ pub fn GitPanelState.request_refresh(mut s: GitPanelState) {
     s.loading = true
     s.error = "".clone()
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.scroll = 0u64
     s.stage_open = false
@@ -297,6 +311,10 @@ pub fn GitPanelState.set_snapshot(mut s: GitPanelState, move snapshot: fiveed.gi
     s.error = "".clone()
     s.loading = false
     s.scroll = 0u64
+    s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_lines.clear()
+    s.stage_open = false
     clamp_cursor(mut s)
 }
 
@@ -306,6 +324,8 @@ pub fn GitPanelState.set_error(mut s: GitPanelState, message: str) {
     s.snapshot = Option.None
     s.loading = false
     s.preview = Option.None
+    s.preview_item = Option.None
+    s.preview_pending = false
     s.preview_lines.clear()
     s.stage_open = false
 }
@@ -327,6 +347,7 @@ pub fn GitPanelState.set_filter(mut s: GitPanelState, text: str) {
     s.filter = fiveed.app.state.safe_text(text)
     s.scroll = 0u64
     s.preview = Option.None
+    s.preview_item = Option.None
     s.preview_lines.clear()
     s.stage_open = false
     clamp_cursor(mut s)
@@ -337,6 +358,7 @@ pub fn GitPanelState.set_box(mut s: GitPanelState, box: GitBox) {
     s.active = box
     s.scroll = 0u64
     s.preview = Option.None
+    s.preview_item = Option.None
     s.preview_lines.clear()
     s.stage_open = false
     s.menu_open = false
@@ -362,6 +384,7 @@ pub fn GitPanelState.move_cursor(mut s: GitPanelState, delta: i64) {
     }
     s.scroll = 0u64
     s.preview = Option.None
+    s.preview_item = Option.None
     s.preview_lines.clear()
     s.stage_open = false
 }
@@ -425,6 +448,61 @@ pub fn GitPanelState.preview_rows(s: GitPanelState) -> Vec<str> {
     }
 }
 
+/// Store the preview of the selected row and its diff lines.
+pub fn GitPanelState.set_preview(mut s: GitPanelState, preview: fiveed.git.model.Preview) {
+    s.preview_lines = preview_text(preview.clone(), s.preview_staged)
+    s.preview = Option.Some(preview.clone())
+    s.scroll = 0u64
+}
+
+/// Show the staged side (`true`) or the unstaged side (`false`) of the preview.
+pub fn GitPanelState.set_preview_staged(mut s: GitPanelState, staged: bool) {
+    s.preview_staged = staged
+    match s.preview {
+        .Some(p) => {
+            s.preview_lines = preview_text(p.clone(), staged)
+        }
+        .None => (),
+    }
+    s.scroll = 0u64
+}
+
+/// The item under the active box's cursor, if any.
+pub fn GitPanelState.selected_item(s: GitPanelState) -> Option<fiveed.git.model.Item> {
+    match s.selected() {
+        .Some(row) => Option.Some(row.item.clone()),
+        .None => Option.None,
+    }
+}
+
+/// Note that the selection changed and the selected row's preview has to be
+/// read: `drain_pending` submits the `GitPreview` job on the next
+/// `handle_msg` pass. Does nothing when the panel is closed, has no
+/// snapshot, or the preview of the selected item is already loaded or being
+/// read.
+pub fn request_preview(mut s: fiveed.app.state.State) {
+    if preview_wanted(s) {
+        s.git.preview_pending = true
+    }
+}
+
+/// Whether the selected row's preview still has to be read: the panel is
+/// open with a snapshot, a row is selected, and no preview is loaded or in
+/// flight for that item.
+pub fn preview_wanted(s: fiveed.app.state.State) -> bool {
+    if !s.git.open || s.git.snapshot is .None {
+        return false
+    }
+    let item = match s.git.selected_item() {
+        .Some(it) => it,
+        .None => return false,
+    }
+    match s.git.preview_item {
+        .Some(current) => !std.Eq.eq(current, item),
+        .None => true,
+    }
+}
+
 /// Scroll the right-hand box by `delta` lines, clamped to the preview.
 pub fn GitPanelState.scroll_preview(mut s: GitPanelState, delta: i64) {
     let n = s.preview_rows().len().to_i64()
@@ -448,6 +526,7 @@ pub fn GitPanelState.scroll_preview(mut s: GitPanelState, delta: i64) {
 pub fn GitPanelState.show_help(mut s: GitPanelState) {
     s.preview_lines.clear()
     s.preview = Option.None
+    s.preview_item = Option.None
     s.scroll = 0u64
     for line in std.text.lines(HELP_LINES) {
         s.preview_lines.push(line.clone())
@@ -588,6 +667,7 @@ priv fn switch_box(mut s: fiveed.app.state.State, delta: i64) {
         (i + 4i64) % 5i64
     }
     s.git.set_box(fiveed.app.git_panel.GitBox.from_index(next.to_u64()))
+    request_preview(mut s)
 }
 
 priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
@@ -599,8 +679,10 @@ priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
             s.git.file_list = next.to_u64()
             s.git.scroll = 0u64
             s.git.preview = Option.None
+            s.git.preview_item = Option.None
             s.git.preview_lines.clear()
             s.git.move_cursor(0i64)
+            request_preview(mut s)
         }
         .Branches => {
             let count = 4i64
@@ -609,8 +691,10 @@ priv fn cycle_list(mut s: fiveed.app.state.State, delta: i64) {
             s.git.branch_list = next.to_u64()
             s.git.scroll = 0u64
             s.git.preview = Option.None
+            s.git.preview_item = Option.None
             s.git.preview_lines.clear()
             s.git.move_cursor(0i64)
+            request_preview(mut s)
         }
         _ => switch_box(mut s, delta),
     }
@@ -1047,6 +1131,7 @@ pub fn submit_prompt(mut s: fiveed.app.state.State) -> bool {
             fiveed.app.prompt.PromptState.close(mut s.prompt)
             s.git.set_filter(text)
             s.focus = fiveed.app.state.Focus.Git
+            request_preview(mut s)
             true
         }
         .GitReword => {
@@ -1443,11 +1528,13 @@ priv fn open_stage_for_file(mut s: fiveed.app.state.State, change: fiveed.git.mo
     }
     match scan_stage(preview.clone(), false) {
         .Some(_) => {
+            s.git.set_preview_staged(false)
             s.git.stage_open = true
             show_stage_side(mut s, false)
         }
         .None => match scan_stage(preview.clone(), true) {
             .Some(_) => {
+                s.git.set_preview_staged(true)
                 s.git.stage_open = true
                 show_stage_side(mut s, true)
             }
@@ -1458,14 +1545,10 @@ priv fn open_stage_for_file(mut s: fiveed.app.state.State, change: fiveed.git.mo
 
 priv fn close_stage(mut s: fiveed.app.state.State) {
     s.git.stage_open = false
-    s.git.preview_staged = false
-    match s.git.preview {
-        .Some(p) => {
-            s.git.preview_lines = preview_text(p.clone(), false)
-        }
-        .None => s.git.preview_lines.clear(),
+    if s.git.preview is .None {
+        s.git.preview_lines.clear()
     }
-    s.git.scroll = 0u64
+    s.git.set_preview_staged(false)
 }
 
 priv fn stage_key(mut s: fiveed.app.state.State, code: u32, shift: bool) {
@@ -2229,21 +2312,25 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     }
     if code == terminal.KEY_DOWN || (code == 'j' && !shift) {
         s.git.move_cursor(1i64)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_UP || (code == 'k' && !shift) {
         s.git.move_cursor(-1i64)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_HOME || code == '<' {
         let back = -(s.git.cursor().to_i64())
         s.git.move_cursor(back)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_END || code == '>' {
         let n = s.git.rows().len().to_i64()
         let want = if n > 0i64 { n - 1i64 - s.git.cursor().to_i64() } else { 0i64 }
         s.git.move_cursor(want)
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == terminal.KEY_PAGE_DOWN {
@@ -2273,6 +2360,7 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     if code >= '1' && code <= '5' {
         let ix = (code - '1').to_u64()
         s.git.set_box(fiveed.app.git_panel.GitBox.from_index(ix))
+        request_preview(mut s)
         return tui.Action.Redraw
     }
     if code == '/' {
@@ -2568,6 +2656,7 @@ pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Acti
     if code == terminal.KEY_ESCAPE {
         if s.git.filter.len() > 0u64 {
             s.git.set_filter("")
+            request_preview(mut s)
             return tui.Action.Redraw
         }
         return tui.Action.None

@@ -796,8 +796,9 @@ pub fn run(
                 let act = fiveed.app.on_event(mut s, ev, bytes)
                 // A key binding can queue work in `s.pending` (project_reprint,
                 // execute_previous_cli); post a no-op so the loop runs
-                // `handle_msg` and submits the job.
-                if s.pending.len() > 0u64 {
+                // `handle_msg` and submits the job. The git panel selection
+                // also posts one so `drain_pending` reads the row's preview.
+                if s.pending.len() > 0u64 || s.git.preview_pending {
                     let _ = std.sync.Sink.try_send(ev_inbox, fiveed.app.state.Msg.Noop)
                 }
                 act
@@ -1238,6 +1239,16 @@ priv fn drain_pending(
         }
     }
     fiveed.app.ensure_indexes(mut s, mut jobs)
+    // The git panel selection changed (or a fresh snapshot arrived): read
+    // the selected row's preview unless one is already loaded or in flight.
+    if s.git.preview_pending {
+        s.git.preview_pending = false
+        if fiveed.app.git_panel.preview_wanted(s) {
+            if fiveed.app.jobs.submit_git_preview(mut s, mut jobs) is .Some(_) {
+                any = true
+            }
+        }
+    }
     any
 }
 

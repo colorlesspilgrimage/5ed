@@ -29,6 +29,9 @@ pub enum JobRequest {
     },
     /// `r` in the Commits box: read the full message of `commit`.
     GitMessage { slot: u64, root: str, commit: str },
+    /// The git panel selection changed: read the work and staged diff of
+    /// `item` for the right-hand preview box.
+    GitPreview { slot: u64, root: str, item: fiveed.git.model.Item },
     /// `reload_from_disk` / `reopen`: forced read of the pane's file.
     Reload { slot: u64, pane: u64, path: str },
     /// `Msg.OpenRun`: read the queued `OpenSpec`s (quoted paths, related
@@ -62,6 +65,12 @@ pub enum JobOutcome {
     GitWrite { message: str, error: str },
     /// The full message of `commit` for the reword prompt.
     GitMessage { commit: str, message: Option<str>, error: str },
+    /// The preview of `item` for the git panel's right-hand box.
+    GitPreview {
+        item: fiveed.git.model.Item,
+        preview: Option<fiveed.git.model.Preview>,
+        error: str,
+    },
     /// `reload_from_disk` / `reopen`: the fresh disk read for `pane`, or
     /// `has_read` false when the read failed (`path` is for the message).
     Reload {
@@ -280,6 +289,10 @@ fn handle_request(
         }
         .GitMessage { slot, root, commit } => {
             let outcome = run_git_message(root, commit)
+            emit(res, inbox, waker, JobReply { slot, outcome })
+        }
+        .GitPreview { slot, root, item } => {
+            let outcome = run_git_preview(root, item)
             emit(res, inbox, waker, JobReply { slot, outcome })
         }
         .Reload { slot, pane, path } => {
@@ -533,6 +546,36 @@ pub fn run_git_message(root: str, commit: str) -> JobOutcome needs {
         .Err(error) => JobOutcome.GitMessage {
             commit: commit.clone(),
             message: Option.None,
+            error: fiveed.git.process.GitError.message(error),
+        },
+    }
+}
+
+/// Read the work-tree and staged diff of `item` for the git panel preview.
+pub fn run_git_preview(root: str, item: fiveed.git.model.Item) -> JobOutcome needs {
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys,
+} {
+    let opened = try fiveed.git.repo.Repository.open(root)
+    match opened {
+        .Ok(repo) => {
+            let read = try fiveed.git.repo.Repository.preview(repo, item.clone())
+            fiveed.git.repo.Repository.close(move repo)
+            match read {
+                .Ok(preview) => JobOutcome.GitPreview {
+                    item: item.clone(),
+                    preview: Option.Some(preview),
+                    error: "".clone(),
+                },
+                .Err(error) => JobOutcome.GitPreview {
+                    item: item.clone(),
+                    preview: Option.None,
+                    error: fiveed.git.process.GitError.message(error),
+                },
+            }
+        }
+        .Err(error) => JobOutcome.GitPreview {
+            item: item.clone(),
+            preview: Option.None,
             error: fiveed.git.process.GitError.message(error),
         },
     }
@@ -908,6 +951,10 @@ pub fn apply_reply(
                     s.git.snapshot = Option.Some(snap)
                     s.git.error = "".clone()
                     s.git.loading = false
+                    s.git.preview = Option.None
+                    s.git.preview_item = Option.None
+                    s.git.preview_lines.clear()
+                    s.git.stage_open = false
                     fiveed.app.state.State.note(mut s, "Git refreshed")
                     if s.git.stopped {
                         match in_progress {
@@ -927,6 +974,7 @@ pub fn apply_reply(
                     fiveed.app.state.State.note(mut s, "Git: ${error}")
                 }
             }
+            fiveed.app.git_panel.request_preview(mut s)
             let _ = finish_slot(mut s, slot)
             true
         }
@@ -1071,6 +1119,25 @@ pub fn apply_reply(
                         "Cannot read the commit message".clone()
                     }
                     fiveed.app.git_panel.log(mut s, why)
+                }
+            }
+            let _ = finish_slot(mut s, slot)
+            true
+        }
+        .GitPreview { item, preview, error } => {
+            // Only apply when the selection still points at `item`.
+            let same = match s.git.selected_item() {
+                .Some(current) => std.Eq.eq(current, item),
+                .None => false,
+            };
+            if same && s.git.open {
+                match preview {
+                    .Some(p) => s.git.set_preview(p),
+                    .None => {
+                        if error.len() > 0u64 {
+                            fiveed.app.git_panel.log(mut s, "git preview: ${error}")
+                        }
+                    }
                 }
             }
             let _ = finish_slot(mut s, slot)
@@ -1712,6 +1779,49 @@ pub fn submit_git_message(
     match sent {
         .Ok(_) => Option.Some(slot),
         .Err(_) => {
+            let _ = finish_slot(mut s, slot)
+            fiveed.app.state.State.note(mut s, "Git job queue closed")
+            Option.None
+        }
+    }
+}
+
+/// Submit a preview read for the row selected in the git panel.
+pub fn submit_git_preview(
+    mut s: fiveed.app.state.State,
+    mut jobs: Jobs,
+) -> Option<u64> {
+    if !s.git.open {
+        return Option.None
+    }
+    let snapshot = match s.git.snapshot {
+        .Some(snap) => snap.clone(),
+        .None => return Option.None,
+    }
+    let item = match s.git.selected_item() {
+        .Some(it) => it,
+        .None => return Option.None,
+    }
+    // The preview of this row is already loaded or being read.
+    let same = match s.git.preview_item {
+        .Some(current) => std.Eq.eq(current, item),
+        .None => false,
+    };
+    if same {
+        return Option.None
+    }
+    let slot = start_slot(mut s, fiveed.app.state.JobKind.GitRefresh, "git preview")
+    s.git.preview_item = Option.Some(item.clone())
+    s.git.set_preview_staged(false)
+    let sent = std.sync.Sink.try_send(jobs.request_sink, JobRequest.GitPreview {
+        slot,
+        root: snapshot.root.clone(),
+        item: item.clone(),
+    })
+    match sent {
+        .Ok(_) => Option.Some(slot),
+        .Err(_) => {
+            s.git.preview_item = Option.None
             let _ = finish_slot(mut s, slot)
             fiveed.app.state.State.note(mut s, "Git job queue closed")
             Option.None
