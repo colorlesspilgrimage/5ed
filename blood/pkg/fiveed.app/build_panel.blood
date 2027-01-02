@@ -13,12 +13,19 @@ pub enum BuildStatus {
     Missing,
 }
 
+/// Most output lines the panel keeps; the oldest half is dropped in one batch
+/// when the buffer overflows (diagnostics follow their lines, so they stay
+/// bounded by the same cap).
+pub const MAX_BUILD_LINES: u64 = 20_000u64
+
 /// Build panel state: status, raw output lines, parsed diagnostics and scroll.
 pub struct BuildPanelState {
     pub open: bool,
     pub status: BuildStatus,
     pub output: Vec<str>,
     pub diagnostics: Vec<fiveed.project.diagnostics.Diagnostic>,
+    /// Output row of each entry in `diagnostics`, parallel to it and ascending.
+    pub diag_rows: Vec<u64>,
     pub scroll: u64,
     pub follow: bool,
     pub target: str,
@@ -32,6 +39,7 @@ pub fn BuildPanelState.new() -> BuildPanelState {
         status: BuildStatus.Idle,
         output: Vec.new<str>(),
         diagnostics: Vec.new<fiveed.project.diagnostics.Diagnostic>(),
+        diag_rows: Vec.new<u64>(),
         scroll: 0u64,
         follow: true,
         target: "*compilation*".clone(),
@@ -43,6 +51,7 @@ pub fn BuildPanelState.new() -> BuildPanelState {
 pub fn BuildPanelState.clear(mut s: BuildPanelState) {
     s.output.clear()
     s.diagnostics.clear()
+    s.diag_rows.clear()
     s.scroll = 0u64
     s.exit_code = Option.None
 }
@@ -81,11 +90,44 @@ pub fn BuildPanelState.finish(mut s: BuildPanelState, exit_code: i32) {
 
 /// Append one output line, sanitized for display, and parse it as a diagnostic.
 pub fn BuildPanelState.push_line(mut s: BuildPanelState, line: str) {
+    let row = s.output.len()
     match fiveed.project.diagnostics.Diagnostic.parse(line) {
-        .Some(d) => s.diagnostics.push(d),
+        .Some(d) => {
+            s.diagnostics.push(d)
+            s.diag_rows.push(row)
+        }
         .None => (),
     }
     s.output.push(fiveed.app.state.safe_text(line))
+    if s.output.len() > MAX_BUILD_LINES {
+        // Drop the oldest half in one batch: amortised O(1) per line and the
+        // buffer settles at MAX_BUILD_LINES / 2 ..= MAX_BUILD_LINES lines.
+        let drop_n = MAX_BUILD_LINES / 2u64
+        for _i in 0..drop_n {
+            let _ = s.output.try_remove(0u64)
+        }
+        if s.scroll >= drop_n {
+            s.scroll -= drop_n
+        } else {
+            s.scroll = 0u64
+        }
+        // Diagnostics whose output row was dropped go with their line.
+        let keep = Vec.new<fiveed.project.diagnostics.Diagnostic>()
+        let keep_rows = Vec.new<u64>()
+        let nd = s.diagnostics.len()
+        for i in 0..nd {
+            let drow = s.diag_rows[i]
+            if drow >= drop_n {
+                match s.diagnostics.get_view(i) {
+                    .Some(d) => keep.push(d.to_owned()),
+                    .None => (),
+                }
+                keep_rows.push(drow - drop_n)
+            }
+        }
+        s.diagnostics = keep
+        s.diag_rows = keep_rows
+    }
     if s.follow && s.output.len() > 0u64 {
         s.scroll = s.output.len() - 1u64
     }
@@ -117,20 +159,15 @@ pub fn BuildPanelState.diagnostic_at(s: BuildPanelState, row: u64) -> Option<u64
     if row >= s.output.len() {
         return Option.None
     }
-    let count = 0u64
+    let n = s.diag_rows.len()
     let i = 0u64
-    while i <= row {
-        match s.output.get_view(i) {
-            .Some(line) => match fiveed.project.diagnostics.Diagnostic.parse(line.clone()) {
-                .Some(_) => {
-                    if i == row {
-                        return Option.Some(count)
-                    }
-                    count += 1u64
-                }
-                .None => (),
-            },
-            .None => (),
+    while i < n {
+        let drow = s.diag_rows[i]
+        if drow == row {
+            return Option.Some(i)
+        }
+        if drow > row {
+            return Option.None
         }
         i += 1u64
     }
@@ -143,10 +180,7 @@ pub fn status_text(s: BuildPanelState) -> str {
         .Idle => "idle".clone(),
         .Running => "running".clone(),
         .Passed => "passed".clone(),
-        .Failed => match s.exit_code {
-            .Some(code) => "failed (exit ${code})",
-            .None => "failed".clone(),
-        },
+        .Failed => if s.exit_code is .Some(code) { "failed (exit ${code})" } else { "failed".clone() },
         .Missing => "no build command".clone(),
     }
     let jumps = s.diagnostics.len()
@@ -203,71 +237,23 @@ pub fn draw(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     }
 }
 
-/// Whether `pane_path` (an absolute path) names `diag_path` (a path as the
-/// compiler printed it, often relative to the build directory).
-priv fn path_matches(pane_path: str, diag_path: str) -> bool {
-    if pane_path == diag_path {
-        return true
-    }
-    let n = diag_path.len()
-    let m = pane_path.len()
-    if n == 0u64 || n > m {
-        return false
-    }
-    if pane_path[m - n..m] != diag_path {
-        return false
-    }
-    if n == m {
-        return true
-    }
-    pane_path.byte(m - n - 1u64) == '/' || diag_path.byte(0u64) == '/'
-}
-
-/// Byte offset of `line` (1-based) and `column` (1-based) in the pane's buffer.
-priv fn offset_for(pane: fiveed.app.editor.EditorPane, line: u64, column: u64) -> u64 {
-    let b = pane.doc.buffer
-    let total = b.line_count()
-    if total == 0u64 {
-        return 0u64
-    }
-    let row = if line == 0u64 {
-        0u64
-    } else if line - 1u64 >= total {
-        total - 1u64
-    } else {
-        line - 1u64
-    }
-    let (start, end) = b.line(row)
-    let col = if column == 0u64 { 0u64 } else { column - 1u64 }
-    let at = start + col
-    if at > end {
-        end
-    } else {
-        at
-    }
-}
-
 /// The pane showing `path`, preferring the active pane.
 priv fn find_pane(s: fiveed.app.state.State, path: str) -> Option<u64> {
     let active = fiveed.app.state.State.active_index(s)
-    match s.panels.get_view(active) {
-        .Some(pane) => match pane.doc.path() {
-            .Some(pp) => if path_matches(pp, path) {
+    if s.panels.get_view(active) is .Some(pane) {
+        if pane.doc.path() is .Some(pp) {
+            if fiveed.app.jumps.path_matches(pp, path) {
                 return Option.Some(active)
-            },
-            .None => (),
-        },
-        .None => (),
+            }
+        }
     }
     for i in 0..s.panels.len() {
-        match s.panels.get_view(i) {
-            .Some(pane) => match pane.doc.path() {
-                .Some(pp) => if path_matches(pp, path) {
+        if s.panels.get_view(i) is .Some(pane) {
+            if pane.doc.path() is .Some(pp) {
+                if fiveed.app.jumps.path_matches(pp, path) {
                     return Option.Some(i)
-                },
-                .None => (),
-            },
-            .None => (),
+                }
+            }
         }
     }
     Option.None
@@ -276,67 +262,50 @@ priv fn find_pane(s: fiveed.app.state.State, path: str) -> Option<u64> {
 /// The diagnostic the editor's cursor is on (the current jump).
 priv fn current_index(s: fiveed.app.state.State) -> Option<u64> {
     let active = fiveed.app.state.State.active_index(s)
-    match s.panels.get_view(active) {
-        .Some(pane) => {
-            let path = match pane.doc.path() {
-                .Some(p) => p,
-                .None => return Option.None,
+    let .Some(pane) = s.panels.get_view(active) else { return Option.None }
+    let .Some(path) = pane.doc.path() else { return Option.None }
+    let row = pane.cursor_row()
+    let n = s.build.diagnostics.len()
+    let i = 0u64
+    while i < n {
+        if s.build.diagnostics.get_view(i) is .Some(d) {
+            if d.line == row + 1u64 && fiveed.app.jumps.path_matches(path, d.path) {
+                return Option.Some(i)
             }
-            let row = pane.cursor_row()
-            let n = s.build.diagnostics.len()
-            let i = 0u64
-            while i < n {
-                match s.build.diagnostics.get_view(i) {
-                    .Some(d) => if d.line == row + 1u64 && path_matches(path, d.path) {
-                        return Option.Some(i)
-                    },
-                    .None => (),
-                }
-                i += 1u64
-            }
-            Option.None
         }
-        .None => Option.None,
+        i += 1u64
     }
+    Option.None
 }
 
 /// Follow diagnostic `index`: move the editor cursor to its file, line and column.
 priv fn follow(mut s: fiveed.app.state.State, index: u64) -> tui.Action {
-    let d = match s.build.diagnostics.get_view(index) {
-        .Some(d) => d.clone(),
-        .None => return tui.Action.None,
+    let .Some(dv) = s.build.diagnostics.get_view(index) else { return tui.Action.None }
+    let d = dv.clone()
+    let .Some(ix) = find_pane(s, d.path.clone()) else {
+        s.note("No buffer for ${d.path}:${d.line}:${d.column}")
+        return tui.Action.None
     }
-    match find_pane(s, d.path.clone()) {
-        .Some(ix) => {
-            fiveed.app.jumps.record_follow(mut s, d.path.clone(), d.line, d.column)
-            let pane = s.panels[ix].clone()
-            let off = offset_for(pane, d.line, d.column)
-            let row = pane.doc.buffer.row(off)
-            let next = pane.clone()
-            next.view.cursor = off
-            next.view.mark = Option.None
-            if row < next.top {
-                next.top = row
-            } else if row >= next.top + 24u64 {
-                next.top = row - 20u64
-            }
-            s.panels[ix] = next
-            s.active = ix
-            s.focus = fiveed.app.state.Focus.Editor
-            match s.overlay {
-                .Some(.Build) => {
-                    s.overlay = Option.None
-                }
-                _ => (),
-            }
-            s.note("${d.path}:${d.line}:${d.column}")
-            tui.Action.Redraw
-        }
-        .None => {
-            s.note("No buffer for ${d.path}:${d.line}:${d.column}")
-            tui.Action.None
-        }
+    fiveed.app.jumps.record_follow(mut s, d.path.clone(), d.line, d.column)
+    let pane = s.panels[ix].clone()
+    let off = fiveed.app.jumps.offset_for(pane.doc.buffer, d.line, d.column)
+    let row = pane.doc.buffer.row(off)
+    let next = pane.clone()
+    next.view.cursor = off
+    next.view.mark = Option.None
+    if row < next.top {
+        next.top = row
+    } else if row >= next.top + 24u64 {
+        next.top = row - 20u64
     }
+    s.panels[ix] = next
+    s.active = ix
+    s.focus = fiveed.app.state.Focus.Editor
+    if s.overlay is .Some(.Build) {
+        s.overlay = Option.None
+    }
+    s.note("${d.path}:${d.line}:${d.column}")
+    tui.Action.Redraw
 }
 
 /// First non-sub diagnostic at or after `start`.
@@ -355,91 +324,30 @@ priv fn next_jump_index(diags: Vec<fiveed.project.diagnostics.Diagnostic>, start
     Option.None
 }
 
-/// Last non-sub diagnostic before `before`.
-priv fn prev_jump_index(diags: Vec<fiveed.project.diagnostics.Diagnostic>, before: u64) -> Option<u64> {
-    let i = if before > diags.len() { diags.len() } else { before }
-    while i > 0u64 {
-        let ix = i - 1u64
-        match diags.get_view(ix) {
-            .Some(d) => if !d.sub {
-                return Option.Some(ix)
-            },
-            .None => (),
-        }
-        i = ix
-    }
-    Option.None
-}
-
 /// `goto_next_jump` (from `space n j` in the editor): the next non-sub jump after the cursor.
 pub fn jump_next(mut s: fiveed.app.state.State) -> tui.Action {
-    let start = match current_index(s) {
-        .Some(i) => i + 1u64,
-        .None => 0u64,
+    let start = if current_index(s) is .Some(i) { i + 1u64 } else { 0u64 }
+    if next_jump_index(s.build.diagnostics.clone(), start) is .Some(ix) {
+        return follow(mut s, ix)
     }
-    match next_jump_index(s.build.diagnostics.clone(), start) {
-        .Some(ix) => follow(mut s, ix),
-        .None => {
-            s.note("No more jumps")
-            tui.Action.None
-        }
-    }
-}
-
-/// `goto_prev_jump` (from `space n k` in the editor): the previous non-sub jump.
-pub fn jump_prev(mut s: fiveed.app.state.State) -> tui.Action {
-    let before = match current_index(s) {
-        .Some(i) => i,
-        .None => s.build.diagnostics.len(),
-    }
-    match prev_jump_index(s.build.diagnostics.clone(), before) {
-        .Some(ix) => follow(mut s, ix),
-        .None => {
-            s.note("No more jumps")
-            tui.Action.None
-        }
-    }
-}
-
-/// `goto_first_jump` (from `space n h` in the editor): the first jump of the list.
-pub fn jump_first(mut s: fiveed.app.state.State) -> tui.Action {
-    match next_jump_index(s.build.diagnostics.clone(), 0u64) {
-        .Some(ix) => follow(mut s, ix),
-        .None => {
-            s.note("No more jumps")
-            tui.Action.None
-        }
-    }
+    s.note("No more jumps")
+    tui.Action.None
 }
 
 /// `Return` (`if_read_only_goto_position`): the jump on the output row the
 /// panel is showing (`scroll`).
 pub fn jump_at_cursor(mut s: fiveed.app.state.State) -> tui.Action {
-    match s.build.diagnostic_at(s.build.scroll) {
-        .Some(ix) => follow(mut s, ix),
-        .None => tui.Action.None,
+    if s.build.diagnostic_at(s.build.scroll) is .Some(ix) {
+        return follow(mut s, ix)
     }
+    tui.Action.None
 }
 
 /// Panel-local key handling (`keys_file` passes unmatched keys here).
 pub fn handle_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> tui.Action {
-    let code: u32 = 0u32
-    let mods: u8 = 0u8
-    let kind: u8 = 0u8
-    match ev {
-        terminal.Event.Key { code: c, mods: m, kind: k, key: _key, us_key: _us } => {
-            code = c
-            mods = m
-            kind = k
-        }
-        _ => return tui.Action.None,
-    }
-    if kind == terminal.KEY_RELEASE {
-        return tui.Action.None
-    }
-    let alt = (mods & terminal.MOD_ALT) != 0u8
-    if alt {
-        return tui.Action.None
+    let (code, _mods, _kind) = match fiveed.app.keys.unpack_key(ev) {
+        .Some(k) => k,
+        .None => return tui.Action.None,
     }
     if code == 'q' || code == terminal.KEY_ESCAPE {
         // `q` / Escape close the panel and return to the editor; the panel

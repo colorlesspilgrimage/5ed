@@ -31,6 +31,9 @@ pub shareable extern service TrustSys {
     fn stat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 fails { std.os.Errno } = "stat";
 }
 
+/// Capabilities the project file reader and its trust checks need.
+pub layer ProjectSys = { std.sys.Fs, std.mem.Arena, TrustSys }
+
 /// Coarse error class matching Rust `io::ErrorKind` checks in the ported tests.
 @derive(Copy, Eq, Show)
 pub enum ProjectErrorKind {
@@ -166,33 +169,6 @@ priv fn ends_with_bytes(name: str, seg: str) -> bool {
     true
 }
 
-priv fn find_segment(name: str, start: u64, end: u64, seg: str) -> Option<u64> {
-    if seg.len() == 0u64 {
-        return Option.Some(start)
-    }
-    if end < start || end - start < seg.len() {
-        return Option.None
-    }
-    let last: u64 = end - seg.len()
-    let i: u64 = start
-    while i <= last {
-        let j: u64 = 0u64
-        let matched: bool = true
-        while j < seg.len() {
-            if name.byte(i + j) != seg.byte(j) {
-                matched = false
-                break
-            }
-            j += 1u64
-        }
-        if matched {
-            return Option.Some(i - start)
-        }
-        i += 1u64
-    }
-    Option.None
-}
-
 priv fn glob_matches(g: Glob, name: str) -> bool {
     if g.segments.len() == 1u64 {
         let only: str = g.segments[0u64].clone()
@@ -222,10 +198,11 @@ priv fn glob_matches(g: Glob, name: str) -> bool {
             if pos > end {
                 return false
             }
-            match find_segment(name, pos, end, seg) {
-                .Some(off) => { pos += off + seg.len() }
-                .None => return false,
+            let at = std.bytes.find(name, pos, end, seg)
+            if at >= end {
+                return false
             }
+            pos = at + seg.len()
         }
         k += 1u64
     }
@@ -252,45 +229,44 @@ priv fn matcher_matches(m: Matcher, name: str) -> bool {
 }
 
 priv fn get_value(c: fiveed.config.parse.Config, key: str) -> Option<fiveed.config.parse.Value> {
-    match c.get(key) {
-        .Some(v) => Option.Some(v.to_owned()),
-        .None => Option.None,
+    if c.get(key) is .Some(v) {
+        Option.Some(v.to_owned())
+    } else {
+        Option.None
     }
 }
 
 priv fn opt_field(value: Option<fiveed.config.parse.Value>, key: str) -> Option<fiveed.config.parse.Value> {
-    match value {
-        .Some(v) => v.field(key),
-        .None => Option.None,
+    if value is .Some(v) {
+        v.field(key)
+    } else {
+        Option.None
     }
 }
 
 priv fn field_string(value: fiveed.config.parse.Value, key: str) -> Option<str> {
-    match value.field(key) {
-        .Some(field) => match field.string() {
-            .Some(s) => Option.Some(s.to_owned()),
-            .None => Option.None,
-        },
-        .None => Option.None,
+    if value.field(key) is .Some(field) {
+        if field.string() is .Some(s) {
+            return Option.Some(s.to_owned())
+        }
     }
+    Option.None
 }
 
 priv fn opt_string(value: Option<fiveed.config.parse.Value>, key: str) -> Option<str> {
-    match value {
-        .Some(v) => field_string(v, key),
-        .None => Option.None,
+    if value is .Some(v) {
+        field_string(v, key)
+    } else {
+        Option.None
     }
 }
 
 priv fn members(value: Option<fiveed.config.parse.Value>) -> Vec<(Option<str>, fiveed.config.parse.Value)> {
-    match value {
-        .Some(v) => v.members(),
-        .None => Vec.new<(Option<str>, fiveed.config.parse.Value)>(),
+    if value is .Some(v) {
+        v.members()
+    } else {
+        Vec.new<(Option<str>, fiveed.config.parse.Value)>()
     }
-}
-
-priv fn enabled(value: fiveed.config.parse.Value, key: str) -> bool {
-    value.flag(key)
 }
 
 priv fn file_name_of(path: str) -> str {
@@ -328,11 +304,10 @@ priv fn scan_load_path(
     blacklist: [Glob],
     mut limits: Limits,
 ) -> Vec<str> needs { std.sys.Fs } fails { ProjectError } {
-    let dir_text: str = match field_string(entry.clone(), "path") {
-        .Some(d) => d,
-        .None => return Vec.new<str>(),
+    let .Some(dir_text) = field_string(entry.clone(), "path") else {
+        return Vec.new<str>()
     }
-    let dir_raw: str = if enabled(entry.clone(), "relative") {
+    let dir_raw: str = if entry.clone().flag("relative") {
         std.path.join(root, dir_text)
     } else {
         dir_text.clone()
@@ -346,7 +321,7 @@ priv fn scan_load_path(
     let files: Vec<str> = Vec.new<str>()
     let stack: Vec<str> = Vec.new<str>()
     stack.push(dir.clone())
-    let recursive: bool = enabled(entry, "recursive")
+    let recursive: bool = entry.flag("recursive")
     while stack.len() > 0u64 {
         let folder: str = match try stack.pop() {
             .Ok(value) => value,
@@ -421,11 +396,10 @@ priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { ProjectError 
 pub fn Project.load(
     from: str,
     settings: fiveed.config.parse.Config,
-) -> Project needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> Project needs { ProjectSys } fails { ProjectError } {
     let found: Option<str> = discover(from, "project.5ed")?
-    let path: str = match found {
-        .Some(p) => p,
-        .None => fail ProjectError.NotFound { message: "No project.5ed found" },
+    let .Some(path) = found else {
+        fail ProjectError.NotFound { message: "No project.5ed found" }
     }
     let root: str = try {
         std.path.parent(path)?
@@ -438,16 +412,18 @@ pub fn Project.load(
     } catch {
         error => fail ProjectError.Config { error: error }
     }
-    let version_ok: bool = match config.version {
-        .Some(v) => v == 2u32,
-        .None => false,
+    let version_ok: bool = if config.version is .Some(v) {
+        v == 2u32
+    } else {
+        false
     }
     if !version_ok {
         fail ProjectError.Invalid { message: "project.5ed requires version(2)" }
     }
-    let name: str = match config.string("project_name") {
-        .Some(text) => text.to_owned(),
-        .None => "5ed".clone(),
+    let name: str = if config.string("project_name") is .Some(text) {
+        text.to_owned()
+    } else {
+        "5ed".clone()
     }
     let patterns: Vec<Glob> = compiled_patterns(get_value(config, "patterns"), "patterns")?
     let blacklist: Vec<Glob> = compiled_patterns(get_value(config, "blacklist_patterns"), "blacklist_patterns")?
@@ -473,15 +449,16 @@ pub fn Project.load(
                 match field_string(value.clone(), "linux") {
                     .Some(script) => {
                         if script.len() > 0u64 {
-                            let out: str = match field_string(value.clone(), "out") {
-                                .Some(o) => if o.len() > 0u64 { o } else { "*dump*".clone() },
-                                .None => "*dump*".clone(),
+                            let out: str = if field_string(value.clone(), "out") is .Some(o) {
+                                if o.len() > 0u64 { o } else { "*dump*".clone() }
+                            } else {
+                                "*dump*".clone()
                             }
                             let spec: fiveed.project.jobs.Build =
                                 fiveed.project.jobs.Build.shell(root, script, out)
-                            spec.save = enabled(value.clone(), "save_dirty_files")
-                            spec.footer = enabled(value.clone(), "footer_panel")
-                            spec.follow = enabled(value, "cursor_at_end")
+                            spec.save = value.clone().flag("save_dirty_files")
+                            spec.footer = value.clone().flag("footer_panel")
+                            spec.follow = value.flag("cursor_at_end")
                             commands.push((key.clone(), spec))
                         }
                     }
@@ -492,9 +469,10 @@ pub fn Project.load(
         }
     }
 
-    let user: str = match settings.string("user_name") {
-        .Some(text) => text.to_owned(),
-        .None => "not-set".clone(),
+    let user: str = if settings.string("user_name") is .Some(text) {
+        text.to_owned()
+    } else {
+        "not-set".clone()
     }
     let keys: Map<str, str> = Map.new<str, str>()
     let tab1: Option<fiveed.config.parse.Value> = get_value(config, "fkey_command")
@@ -551,13 +529,12 @@ pub fn Project.path(p: Project) -> str {
 /// edits are never overwritten. Reference: `Project::reprint`.
 pub fn Project.reprint(
     p: Project,
-) -> str needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> str needs { ProjectSys } fails { ProjectError } {
     let path: str = Project.path(p)
-    match untrusted_reason(path) {
-        .Some(reason) => fail ProjectError.PermissionDenied {
+    if untrusted_reason(path) is .Some(reason) {
+        fail ProjectError.PermissionDenied {
             message: "Not rewriting ${path}: ${reason}."
-        },
-        .None => {}
+        }
     }
     let source: str = read_source(path)?
     if source != p.source {
@@ -581,7 +558,7 @@ pub fn Project.rewritten(mut p: Project, text: str) {
 pub fn Project.command(
     p: Project,
     name: str,
-) -> fiveed.project.jobs.Build needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> fiveed.project.jobs.Build needs { ProjectSys } fails { ProjectError } {
     if !p.approved {
         fail ProjectError.PermissionDenied { message: "Project commands need approval" }
     }
@@ -683,7 +660,7 @@ priv fn acl_allows_write(
 
 /// Why a project file or build script must not be used, matching the reference
 /// editor's wording. Every check failure fails closed (returns `Some`).
-pub fn untrusted_reason(path: str) -> Option<str> needs { std.sys.Fs, std.mem.Arena, TrustSys } {
+pub fn untrusted_reason(path: str) -> Option<str> needs { ProjectSys } {
     let cpath: std.ffi.CStr = try {
         std.ffi.CStr.from_str(path)?
     } catch {
@@ -765,12 +742,11 @@ pub fn untrusted_reason(path: str) -> Option<str> needs { std.sys.Fs, std.mem.Ar
 }
 
 /// Refuse `path` when it is untrusted, with the Rust message shape.
-pub fn trusted(path: str) -> () needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
-    match untrusted_reason(path) {
-        .None => (),
-        .Some(reason) => fail ProjectError.PermissionDenied {
+pub fn trusted(path: str) -> () needs { ProjectSys } fails { ProjectError } {
+    if untrusted_reason(path) is .Some(reason) {
+        fail ProjectError.PermissionDenied {
             message: "Ignoring untrusted file ${path}: ${reason}"
-        },
+        }
     }
 }
 
@@ -779,7 +755,7 @@ pub fn trusted(path: str) -> () needs { std.sys.Fs, std.mem.Arena, TrustSys } fa
 pub fn discover(
     from: str,
     name: str,
-) -> Option<str> needs { std.sys.Fs, std.mem.Arena, TrustSys } fails { ProjectError } {
+) -> Option<str> needs { ProjectSys } fails { ProjectError } {
     let resolved: Result<str, std.sys.IoError> = try std.path.resolve(from)
     let dir: str = match resolved {
         .Ok(value) => value,
@@ -808,15 +784,13 @@ pub fn discover(
         } catch {
             _ => Option.None
         }
-        match parent {
-            .Some(next) => {
-                if next == dir {
-                    return Option.None
-                }
-                dir = next
-            }
-            .None => return Option.None,
+        let .Some(next) = parent else {
+            return Option.None
         }
+        if next == dir {
+            return Option.None
+        }
+        dir = next
     }
     Option.None
 }

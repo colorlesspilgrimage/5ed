@@ -53,11 +53,6 @@ pub fn NestClose.is_some(c: NestClose) -> bool {
     c.bits != NEST_NONE
 }
 
-/// True when the nest closes and the predicate accepts the closing offset.
-pub fn NestClose.is_some_and(c: NestClose, f: u64 -> bool) -> bool {
-    c.is_some() && f(c.bits.to_u64())
-}
-
 /// One open/close delimiter pair. `parent` is the enclosing nest's index.
 @derive(Eq, Show)
 pub struct Nest {
@@ -191,9 +186,8 @@ pub fn Index.parse_into(src: [u8], mut out: Index) {
     let lexer = fiveed.syntax.lex.Lexer.new(src)
     let stop = false
     while !stop {
-        let t = match fiveed.syntax.lex.Lexer.next(mut lexer) {
-            .Some(t) => t,
-            .None => break,
+        let .Some(t) = fiveed.syntax.lex.Lexer.next(mut lexer) else {
+            break
         }
         if out.tokens.len() >= fiveed.syntax.lex.MAX_TOKENS {
             break
@@ -209,20 +203,19 @@ pub fn Index.parse_into(src: [u8], mut out: Index) {
             } else {
                 SymbolKind.Type
             }
-            match make_symbol(src, t, sk, mut symbol_bytes) {
-                .Some(sym) => {
-                    if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
-                        break
-                    }
-                }
-                .None => break,
+            let .Some(sym) = make_symbol(src, t, sk, mut symbol_bytes) else {
+                break
+            }
+            if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
+                break
             }
         }
         if !t.preprocessor() {
             if kind is .BraceOp | .ParenOp | .BrackOp {
-                let parent: u32 = match enclosing {
-                    .Some(i) => i.to_u32(),
-                    .None => NO_PARENT,
+                let parent: u32 = if enclosing is .Some(i) {
+                    i.to_u32()
+                } else {
+                    NO_PARENT
                 }
                 let i = out.nests.len()
                 let nest = Nest {
@@ -239,19 +232,16 @@ pub fn Index.parse_into(src: [u8], mut out: Index) {
                     break
                 }
             } else if (kind is .BraceCl | .ParenCl | .BrackCl) && pending_matches(pending, kind) {
-                match enclosing {
-                    .Some(index) => {
-                        if index < out.nests.len() {
-                            let parent = out.nests[index].parent
-                            out.nests[index].close = NestClose.at(t.at())
-                            enclosing = if parent == NO_PARENT {
-                                Option.None
-                            } else {
-                                Option.Some(parent.to_u64())
-                            }
+                if enclosing is .Some(index) {
+                    if index < out.nests.len() {
+                        let parent = out.nests[index].parent
+                        out.nests[index].close = NestClose.at(t.at())
+                        enclosing = if parent == NO_PARENT {
+                            Option.None
+                        } else {
+                            Option.Some(parent.to_u64())
                         }
                     }
-                    .None => {}
                 }
                 let _ = std.Vec.try_pop(mut pending)
             }
@@ -268,13 +258,11 @@ pub fn Index.parse_into(src: [u8], mut out: Index) {
                 braces = braces + 1u64
                 if depth == 0u64 && function is .Some(name) {
                     function = Option.None
-                    match make_symbol(src, name, SymbolKind.Function, mut symbol_bytes) {
-                        .Some(sym) => {
-                            if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
-                                break
-                            }
-                        }
-                        .None => break,
+                    let .Some(sym) = make_symbol(src, name, SymbolKind.Function, mut symbol_bytes) else {
+                        break
+                    }
+                    if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
+                        break
                     }
                 }
             } else if kind is .BraceCl {
@@ -285,25 +273,21 @@ pub fn Index.parse_into(src: [u8], mut out: Index) {
             } else if kind is .Semicolon && depth == 0u64 {
                 if typedef is .Some(braces) {
                     if potential is .Some(name) {
-                        match make_symbol(src, name, SymbolKind.Type, mut symbol_bytes) {
-                            .Some(sym) => {
-                                if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
-                                    break
-                                }
-                            }
-                            .None => break,
+                        let .Some(sym) = make_symbol(src, name, SymbolKind.Type, mut symbol_bytes) else {
+                            break
+                        }
+                        if !push_bounded(mut out.symbols, sym, MAX_SYMBOLS) {
+                            break
                         }
                     }
                     typedef = Option.None
                 } else if function is .Some(name) && braces == 0u64 {
-                    match make_symbol(src, name, SymbolKind.Declaration, mut symbol_bytes) {
-                        .Some(sym) => {
-                            let limit = MAX_SYMBOLS.saturating_sub(out.symbols.len())
-                            if !push_bounded(mut out.declarations, sym, limit) {
-                                break
-                            }
-                        }
-                        .None => break,
+                    let .Some(sym) = make_symbol(src, name, SymbolKind.Declaration, mut symbol_bytes) else {
+                        break
+                    }
+                    let limit = MAX_SYMBOLS.saturating_sub(out.symbols.len())
+                    if !push_bounded(mut out.declarations, sym, limit) {
+                        break
                     }
                 }
                 function = Option.None
@@ -569,10 +553,7 @@ pub fn Worker.run(w: Worker, indenter: fn([u8], [fiveed.syntax.lex.Token], u64, 
                 // Drop queued work for the closed key before releasing the
                 // dead marker; keys are never reused, so nothing legitimate
                 // can recreate this mirror afterwards.
-                let key = match st.forgets.try_remove(0u64) {
-                    .Some(k) => k,
-                    .None => 0u64,
-                }
+                let key = st.forgets.try_remove(0u64) ?? 0u64
                 let old = std.mem.replace(mut st.jobs, Vec.new<(Snapshot, Job)>())
                 for item in move old {
                     if item.0.key != key {
@@ -582,9 +563,10 @@ pub fn Worker.run(w: Worker, indenter: fn([u8], [fiveed.syntax.lex.Token], u64, 
                 let _ = st.dead.remove(key)
                 Next.Forget(key)
             } else if st.jobs.len() > 0u64 {
-                match st.jobs.try_remove(0u64) {
-                    .Some(item) => Next.Job(item.0, item.1),
-                    .None => Next.Idle,
+                if st.jobs.try_remove(0u64) is .Some(item) {
+                    Next.Job(item.0, item.1)
+                } else {
+                    Next.Idle
                 }
             } else if st.closed {
                 Next.Exit
@@ -614,9 +596,10 @@ pub fn Worker.run(w: Worker, indenter: fn([u8], [fiveed.syntax.lex.Token], u64, 
                 match job {
                     .Full(bytes) => {
                         let old = std.Map.replace(mut mirrors, id.key, move bytes)
-                        match old {
-                            .Some(prev) => recycle_bytes(w, move prev),
-                            .None => adjust_live(w, 1i64),
+                        if move old is .Some(prev) {
+                            recycle_bytes(w, move prev)
+                        } else {
+                            adjust_live(w, 1i64)
                         }
                     }
                     .Changes(changes) => {
@@ -678,19 +661,15 @@ pub fn Worker.run(w: Worker, indenter: fn([u8], [fiveed.syntax.lex.Token], u64, 
                 let recycled = std.sync.Shared.with_mutex(w.state) { mut st =>
                     std.mem.replace(mut st.recycle, Option.None)
                 }
-                let index = match recycled {
-                    .Some(r) => r,
-                    .None => Index.new(),
-                }
+                let index = recycled ?? Index.new()
                 Index.parse_into(std.Vec.view_of(bytes), mut index)
-                let columns: Option<Vec<u64>> = match id.indents {
-                    .Some(settings) => {
-                        let regular = settings.0
-                        let tab = settings.1
-                        let tokens: [fiveed.syntax.lex.Token] = std.Vec.view_of(index.tokens)
-                        Option.Some(indenter(std.Vec.view_of(bytes), tokens, regular, tab))
-                    }
-                    .None => Option.None,
+                let columns: Option<Vec<u64>> = if id.indents is .Some(settings) {
+                    let regular = settings.0
+                    let tab = settings.1
+                    let tokens: [fiveed.syntax.lex.Token] = std.Vec.view_of(index.tokens)
+                    Option.Some(indenter(std.Vec.view_of(bytes), tokens, regular, tab))
+                } else {
+                    Option.None
                 }
                 std.Map.put(mut mirrors, id.key, move bytes)
                 let fin = Finished {

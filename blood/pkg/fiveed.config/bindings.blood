@@ -53,19 +53,29 @@ priv fn command_named(name: str) -> Option<fiveed.config.commands.Command> {
     Option.None
 }
 
-/// Last assignment of `(key, index)` in file order, cloned. This reads the
-/// frozen `Config.iter` view directly so binding loading does not depend on
-/// `Config.get` resolving anything for us.
+/// One-pass index of `Config.iter`: `key -> [(index, value)]` in file order.
+/// Building it once keeps binding load linear in the number of assignments
+/// instead of scanning every assignment per lookup.
+priv fn index_config(cfg: fiveed.config.parse.Config) -> Map<str, Vec<(u32, fiveed.config.parse.Value)>> {
+    let index: Map<str, Vec<(u32, fiveed.config.parse.Value)>> = Map.new()
+    for (k, i, value) in cfg.iter() {
+        index.push_entry(k.clone(), (i, value.clone()))
+    }
+    index
+}
+
+/// Last assignment of `(key, index)` in file order, cloned.
 priv fn lookup_at(
-    cfg: fiveed.config.parse.Config,
+    index: Map<str, Vec<(u32, fiveed.config.parse.Value)>>,
     key: str,
-    index: u32,
+    at: u32,
 ) -> Option<fiveed.config.parse.Value> {
-    let entries = cfg.iter()
     let found: Option<fiveed.config.parse.Value> = Option.None
-    for (k, i, value) in entries {
-        if i == index && k == key {
-            found = Option.Some(value.clone())
+    if index.lookup_str(key) is .Some(slots) {
+        for (i, value) in slots {
+            if i == at {
+                found = Option.Some(value.clone())
+            }
         }
     }
     found
@@ -73,19 +83,18 @@ priv fn lookup_at(
 
 /// Follow `Value.Reference` hops exactly as `Config.get` does.
 priv fn resolve_at(
-    cfg: fiveed.config.parse.Config,
+    index: Map<str, Vec<(u32, fiveed.config.parse.Value)>>,
     key: str,
-    index: u32,
+    at: u32,
 ) -> Option<fiveed.config.parse.Value> {
-    let current = lookup_at(cfg, key, index)
+    let current = lookup_at(index, key, at)
     for _ in 0..fiveed.config.parse.MAX_REF_HOPS {
-        let value = match current {
-            .Some(v) => v,
-            .None => return Option.None,
+        let .Some(value) = current else {
+            return Option.None
         }
         match value {
             .Reference(name, idx) => {
-                current = lookup_at(cfg, name, idx)
+                current = lookup_at(index, name, idx)
             }
             other => return Option.Some(other),
         }
@@ -94,30 +103,26 @@ priv fn resolve_at(
 }
 
 priv fn config_value(
-    cfg: fiveed.config.parse.Config,
+    index: Map<str, Vec<(u32, fiveed.config.parse.Value)>>,
     key: str,
 ) -> Option<fiveed.config.parse.Value> {
-    resolve_at(cfg, key, 0u32)
+    resolve_at(index, key, 0u32)
 }
 
 /// Every `keys_*` map name in `cfg` at index 0, in file order, deduplicated.
 priv fn binding_map_names(cfg: fiveed.config.parse.Config) -> Vec<str> {
     let out = Vec.new<str>()
+    let seen: Map<str, bool> = Map.new()
     for entry in cfg.iter() {
         let (name, index, _value) = entry
         if index != 0u32 || !name.starts_with("keys_") {
             continue
         }
-        let exists = false
-        for seen in out {
-            if seen == name {
-                exists = true
-                break
-            }
+        if seen.contains_str(name) {
+            continue
         }
-        if !exists {
-            out.push(name.clone())
-        }
+        seen.insert_str_view(name, true)
+        out.push(name.clone())
     }
     out
 }
@@ -130,10 +135,10 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
     let b = empty_bindings()
     let errors = Vec.new<str>()
     let names = binding_map_names(cfg)
+    let index = index_config(cfg)
     for name in names {
-        let value = match config_value(cfg, name.clone()) {
-            .Some(v) => v,
-            .None => continue,
+        let .Some(value) = config_value(index, name.clone()) else {
+            continue
         }
         let list = match value {
             .List(entries) => entries,
@@ -170,36 +175,27 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
                 errors.push("${name}: missing key")
                 continue
             }
-            let key = match fields[1].1.string() {
-                .Some(k) => k,
-                .None => {
-                    errors.push("${name}: missing key")
-                    continue
-                }
+            let .Some(key) = fields[1].1.string() else {
+                errors.push("${name}: missing key")
+                continue
             }
             let mods: u8 = 0
             let bad_mod = false
             if fields.len() > 2 {
                 for i in 2..fields.len() {
-                    match fields[i].1.string() {
-                        .Some(m) => {
-                            if m == "Control" {
-                                mods = mods | CONTROL
-                            } else if m == "Alt" {
-                                mods = mods | ALT
-                            } else if m == "Shift" {
-                                mods = mods | SHIFT
-                            } else if m == "Command" {
-                                mods = mods | SUPER
-                            } else {
-                                bad_mod = true
-                                break
-                            }
-                        }
-                        .None => {
+                    let .Some(m) = fields[i].1.string() else {
+                        bad_mod = true
+                        break
+                    }
+                    match m {
+                        "Control" => mods = mods | CONTROL,
+                        "Alt" => mods = mods | ALT,
+                        "Shift" => mods = mods | SHIFT,
+                        "Command" => mods = mods | SUPER,
+                        _ => {
                             bad_mod = true
                             break
-                        }
+                        },
                     }
                 }
             }
@@ -207,10 +203,7 @@ pub fn Bindings.load(cfg: fiveed.config.parse.Config) -> (Bindings, Vec<str>) {
                 errors.push("${name}: invalid modifier")
                 continue
             }
-            let chords = match key_map.lookup_str(key) {
-                .Some(v) => v,
-                .None => Vec.new(),
-            }
+            let chords = key_map.lookup_str(key) ?? Vec.new()
             let replaced = false
             for j in 0..chords.len() {
                 if chords[j].0 == mods {
@@ -243,9 +236,8 @@ priv fn Bindings.build_index(mut b: Bindings) {
         let keys: Map<fiveed.config.commands.Command, (str, u8)> = Map.new()
         let chords: Map<fiveed.config.commands.Command, Vec<(str, u8)>> = Map.new()
         for name in chain(map) {
-            let order = match b.order.lookup_str(name) {
-                .Some(v) => v,
-                .None => continue,
+            let .Some(order) = b.order.lookup_str(name) else {
+                continue
             }
             for (id, chord) in order {
                 if b.resolve(map, chord.0, chord.1) is .Some(resolved) && resolved == id {
@@ -256,19 +248,15 @@ priv fn Bindings.build_index(mut b: Bindings) {
             }
         }
         for name in chain(map) {
-            let chord_map = match b.maps.lookup_str(name) {
-                .Some(v) => v,
-                .None => continue,
+            let .Some(chord_map) = b.maps.lookup_str(name) else {
+                continue
             }
             let found: Map<fiveed.config.commands.Command, Vec<(str, u8)>> = Map.new()
             for (key, entries) in chord_map.entries() {
                 for entry in entries {
                     let mods = entry.0
                     let id = entry.1
-                    let list = match found.lookup(id) {
-                        .Some(v) => v,
-                        .None => Vec.new(),
-                    }
+                    let list = found.lookup(id) ?? Vec.new()
                     list.push((key.clone(), mods))
                     found.insert(id, list)
                 }
@@ -277,10 +265,7 @@ priv fn Bindings.build_index(mut b: Bindings) {
             for (id, list) in move found_entries {
                 let sorted = list
                 sorted.sort_by_key { chord => (std.u8.popcount(chord.1), chord.1, chord.0.clone()) }
-                let entry = match chords.lookup(id) {
-                    .Some(v) => v,
-                    .None => Vec.new(),
-                }
+                let entry = chords.lookup(id) ?? Vec.new()
                 for chord in sorted {
                     let key = chord.0.clone()
                     let mods = chord.1
@@ -313,21 +298,18 @@ pub fn Bindings.resolve(
     key: str,
     mods: u8,
 ) -> Option<fiveed.config.commands.Command> {
-    match lookup_chord(b, map, key, mods) {
-        .Some(cmd) => Option.Some(cmd),
-        .None => {
-            // A letter key name is already the uppercase letter, so a
-            // Kitty-protocol terminal that reports Shift as a modifier bit on
-            // a shifted letter (`{ "open_panel_vsplit", "V" }` carries no
-            // Shift) still resolves: retry the chord without Shift.
-            let letter = key.len() == 1u64 && key.byte(0u64) >= 65u8 && key.byte(0u64) <= 90u8
-            if letter && (mods & fiveed.config.bindings.SHIFT) != 0u8 {
-                lookup_chord(b, map, key, mods - fiveed.config.bindings.SHIFT)
-            } else {
-                Option.None
-            }
-        },
+    let .Some(cmd) = lookup_chord(b, map, key, mods) else {
+        // A letter key name is already the uppercase letter, so a
+        // Kitty-protocol terminal that reports Shift as a modifier bit on
+        // a shifted letter (`{ "open_panel_vsplit", "V" }` carries no
+        // Shift) still resolves: retry the chord without Shift.
+        let letter = key.len() == 1u64 && key.byte(0u64) >= 65u8 && key.byte(0u64) <= 90u8
+        if letter && (mods & fiveed.config.bindings.SHIFT) != 0u8 {
+            return lookup_chord(b, map, key, mods - fiveed.config.bindings.SHIFT)
+        }
+        return Option.None
     }
+    Option.Some(cmd)
 }
 
 /// The chord bound to exactly `key` + `mods` in `map` or a fallback map.
@@ -338,13 +320,11 @@ priv fn lookup_chord(
     mods: u8,
 ) -> Option<fiveed.config.commands.Command> {
     for name in chain(map) {
-        let chord_map = match b.maps.lookup_str(name) {
-            .Some(v) => v,
-            .None => continue,
+        let .Some(chord_map) = b.maps.lookup_str(name) else {
+            continue
         }
-        let entries = match chord_map.lookup_str(key) {
-            .Some(v) => v,
-            .None => continue,
+        let .Some(entries) = chord_map.lookup_str(key) else {
+            continue
         }
         for entry in entries {
             if entry.0 == mods {
@@ -361,13 +341,10 @@ pub fn Bindings.key_for(
     map: str,
     command: fiveed.config.commands.Command,
 ) -> Option<(str, u8)> {
-    match b.key_index.lookup_str(map) {
-        .Some(commands) => match commands.lookup(command) {
-            .Some(chord) => Option.Some(chord),
-            .None => Option.None,
-        },
-        .None => Option.None,
+    if b.key_index.lookup_str(map) is .Some(commands) {
+        return commands.lookup(command)
     }
+    Option.None
 }
 
 /// Every loaded map name, in config order.
@@ -385,10 +362,7 @@ pub fn Bindings.map_entries(
     b: Bindings,
     map: str,
 ) -> Vec<(fiveed.config.commands.Command, (str, u8))> {
-    match b.order.lookup_str(map) {
-        .Some(v) => v,
-        .None => Vec.new(),
-    }
+    b.order.lookup_str(map) ?? Vec.new()
 }
 
 /// The chords that run `cmd` from `map`, the map's own before its fallbacks.
@@ -397,11 +371,8 @@ pub fn Bindings.chords(
     map: str,
     cmd: fiveed.config.commands.Command,
 ) -> Vec<(str, u8)> {
-    match b.chord_index.lookup_str(map) {
-        .Some(commands) => match commands.lookup(cmd) {
-            .Some(chords) => chords,
-            .None => Vec.new(),
-        },
-        .None => Vec.new(),
+    if b.chord_index.lookup_str(map) is .Some(commands) {
+        return commands.lookup(cmd) ?? Vec.new()
     }
+    Vec.new()
 }

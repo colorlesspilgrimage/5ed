@@ -112,40 +112,6 @@ pub fn draw_orbit<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, bg: ui.token
     }
 }
 
-/// Emit the bigger 5×4 orbit as two rows of five half-block cells. The
-/// caller adds one `v.row` per returned row.
-pub fn draw_orbit_big_row<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, bg: ui.tokens.PackedColor, row: u64) {
-    let (r0, r1, r2, r3) = orbit_big_levels(t)
-    let accent = th.accent.foreground
-    let top: [u64; 5] = if row == 0u64 { r0 } else { r2 }
-    let bot: [u64; 5] = if row == 0u64 { r1 } else { r3 }
-    let i = 0u64
-    while i < 5u64 {
-        // Ring outline: pixel rows 0 and 3 are solid, rows 1 and 2 only the
-        // ends; the 3x2 inside stays the pane background so the loop reads.
-        let top_ring: bool = if row == 0u64 { true } else { i == 0u64 || i == 4u64 }
-        let bot_ring: bool = if row == 0u64 { i == 0u64 || i == 4u64 } else { true }
-        let ta: u8 = if top[i] > 0u64 {
-            level_alpha(top[i])
-        } else if top_ring {
-            OUTLINE_ALPHA
-        } else {
-            0u8
-        }
-        let ba: u8 = if bot[i] > 0u64 {
-            level_alpha(bot[i])
-        } else if bot_ring {
-            OUTLINE_ALPHA
-        } else {
-            0u8
-        }
-        let fg = bg.tint(accent, ta)
-        let b = bg.tint(accent, ba)
-        v.span("▀", tui.Style { foreground: fg, background: b })
-        i += 1u64
-    }
-}
-
 /// Emit `text` with a light band sweeping across it every ~1.4 s: letters
 /// near the band are bright accent, the rest quiet.
 pub fn draw_shimmer<Msg>(mut v: tui.View<Msg>, th: tui.Theme, text: str, t: u64) {
@@ -220,40 +186,6 @@ pub fn draw_march<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, total: u64) 
     }
 }
 
-/// Emit a determinate bar: `filled` bright cells of `total`, the rest faint.
-pub fn draw_bar<Msg>(mut v: tui.View<Msg>, th: tui.Theme, filled: u64, total: u64) {
-    let i = 0u64
-    while i < total {
-        if i < filled {
-            v.span("█", tui.Style { foreground: th.accent.foreground })
-        } else {
-            v.span("░", tui.Style { foreground: th.faint.foreground })
-        }
-        i += 1u64
-    }
-}
-
-/// Emit a segmented bar: `total` two-cell segments separated by a space; the
-/// first `filled` are bright, the next is the amber head, the rest dim.
-pub fn draw_segments<Msg>(mut v: tui.View<Msg>, th: tui.Theme, filled: u64, total: u64) {
-    let i = 0u64
-    while i < total {
-        let st: tui.Style = if i < filled {
-            tui.Style { foreground: th.accent.foreground }
-        } else if i == filled {
-            tui.Style { foreground: th.warn.foreground }
-        } else {
-            tui.Style { foreground: th.faint.foreground }
-        }
-        let pair: str = if i < filled || i == filled { "██".clone() } else { "░░".clone() }
-        v.span(pair, st)
-        if i + 1u64 < total {
-            v.span(" ", tui.Style { foreground: th.quiet.foreground })
-        }
-        i += 1u64
-    }
-}
-
 /// One-cell pixel spinner: a single bright block rotating through the four
 /// quadrants (`▖▘▝▗`).
 pub fn spinner_glyph(t: u64) -> str {
@@ -307,22 +239,4 @@ pub fn draw_barber<Msg>(mut v: tui.View<Msg>, th: tui.Theme, t: u64, total: u64)
     }
 }
 
-/// Sweep level (0..=3) for status-bar column `x` after a save: a three-cell
-/// band travels the width once over `frames` steps.
-pub fn sweep_level(since: u64, frames: u64, x: u64, total: u64) -> u64 {
-    if since >= frames || total == 0u64 {
-        return 0u64
-    }
-    let span = total + 3u64
-    let head = (since * span) / frames
-    let d = (head + span - x) % span
-    if d == 0u64 {
-        3u64
-    } else if d == 1u64 {
-        2u64
-    } else if d == 2u64 {
-        1u64
-    } else {
-        0u64
-    }
-}
+

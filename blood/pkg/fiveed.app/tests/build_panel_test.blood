@@ -171,6 +171,28 @@ test "build panel: diagnostic_at maps output rows to diagnostics" {
     assert s.build.diagnostic_at(4u64) is .None
 }
 
+test "build panel: output is capped and diagnostics follow their lines" {
+    let s = fiveed.app.build_panel.BuildPanelState.new()
+    s.start("cargo build")
+    s.push_line("hello.c:1:1: error: old")
+    let total = fiveed.app.build_panel.MAX_BUILD_LINES + 5u64
+    for i in 1..total - 1u64 {
+        s.push_line("line ${i}")
+    }
+    s.push_line("hello.c:999:1: error: new")
+    assert s.output.len() <= fiveed.app.build_panel.MAX_BUILD_LINES
+    assert s.output.len() == total - fiveed.app.build_panel.MAX_BUILD_LINES / 2u64
+    assert s.output[0u64] == "line 10000"
+    assert s.diagnostics.len() == 1u64
+    assert s.diagnostics[0u64].path == "hello.c"
+    assert s.diagnostics[0u64].line == 999u64
+    let last = s.output.len() - 1u64
+    assert s.diagnostic_at(last) is .Some(0u64)
+    assert s.diagnostic_at(0u64) is .None
+    assert s.scroll == last
+    assert s.follow
+}
+
 test "build panel: status_text names the state and the jump count" {
     let s = fiveed.app.build_panel.BuildPanelState.new()
     assert fiveed.app.build_panel.status_text(s) == "idle"

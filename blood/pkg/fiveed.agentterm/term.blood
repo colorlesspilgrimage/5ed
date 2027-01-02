@@ -111,18 +111,15 @@ pub fn Terminal.request_size(mut t: Terminal, rows: u16, cols: u16) needs { pty.
         t.pending_size = Option.None
         return
     }
-    match t.pending_size {
-        .Some(p) => {
-            if p.rows == r && p.cols == c {
-                t.pending_size = Option.None
-                Terminal.resize(mut t, r, c)?
-            } else {
-                t.pending_size = Option.Some(pty.WinSize.new(r, c))
-            }
-        },
-        .None => {
+    if t.pending_size is .Some(p) {
+        if p.rows == r && p.cols == c {
+            t.pending_size = Option.None
+            Terminal.resize(mut t, r, c)?
+        } else {
             t.pending_size = Option.Some(pty.WinSize.new(r, c))
-        },
+        }
+    } else {
+        t.pending_size = Option.Some(pty.WinSize.new(r, c))
     }
 }
 
@@ -304,9 +301,8 @@ pub fn Terminal.poll_read(mut t: Terminal, wait_deadline: u64) -> (bool, u64) ne
         }
     }
     if count == 0u64 {
-        match pty.Pty.try_wait(mut t.pty) {
-            .Some(st) => t.status = Option.Some(st),
-            .None => {},
+        if pty.Pty.try_wait(mut t.pty) is .Some(st) {
+            t.status = Option.Some(st)
         }
     } else {
         t.last_activity = Option.Some(std.perf.now_ns())

@@ -389,7 +389,7 @@ pub fn clean(s: str) -> str {
 }
 
 /// Escape newlines/tabs, clean controls and truncate a display label.
-priv fn label(s: str) -> str {
+pub fn display_label(s: str) -> str {
     let escaped: str = if s.contains("\n") || s.contains("\t") {
         s.replace("\n", "\\n").replace("\t", "\\t")
     } else {
@@ -399,7 +399,7 @@ priv fn label(s: str) -> str {
 }
 
 /// Truncate to `max` bytes at a char boundary, appending `…`.
-priv fn truncate(s: str, max: u64) -> str {
+pub fn truncate(s: str, max: u64) -> str {
     if s.len() <= max {
         return s.clone()
     }
@@ -407,6 +407,14 @@ priv fn truncate(s: str, max: u64) -> str {
     let out: str = s[0u64..end].clone()
     std.text.push(mut out, "…")
     out
+}
+
+/// Refuse empty, leading `-`, or NUL reference names.
+pub fn check_ref(reference: str) -> str fails { fiveed.git.process.GitError } {
+    if reference.is_empty() || reference.starts_with("-") || reference.contains("\x00") {
+        fail fiveed.git.process.GitError.InvalidReference
+    }
+    reference.clone()
 }
 
 /// Refuse empty, leading `-`, or NUL reference names.
@@ -420,7 +428,7 @@ priv fn clean_ref(reference: str) -> Option<str> {
 
 /// End of the line at `at`, including its `\n` when present (Rust
 /// `split_inclusive`).
-priv fn line_end(d: [u8], at: u64) -> u64 {
+pub fn line_end(d: [u8], at: u64) -> u64 {
     let stop: u64 = std.bytes.find_byte(d, at, d.len(), 10u8)
     if stop < d.len() {
         stop + 1u64
@@ -429,9 +437,22 @@ priv fn line_end(d: [u8], at: u64) -> u64 {
     }
 }
 
+/// Strip trailing `/` characters.
+pub fn trim_trailing_slash(s: str) -> str {
+    let end: u64 = s.len()
+    while end > 0u64 && s.byte(end - 1u64) == 47u8 {
+        end = end - 1u64
+    }
+    if end == s.len() {
+        s.clone()
+    } else {
+        s[0u64..end].clone()
+    }
+}
+
 /// Git writes this header instead of a branch name while `HEAD` is unborn.
 /// Spaces are not allowed in ref names, so a real branch cannot spell it.
-priv fn unborn(head: str) -> bool {
+pub fn unborn(head: str) -> bool {
     head.starts_with("No commits yet on ") || head.starts_with("Initial commit on ")
 }
 
@@ -497,7 +518,7 @@ priv fn changes(status: [u8]) -> (str, Vec<Row>) fails { StatusError } {
             .None => std.text.from_utf8_lossy(line),
         }
         files.push(Row {
-            label: label(raw_label),
+            label: display_label(raw_label),
             item: Item.File { change: Change { status: st, path, original } },
             current: false,
         })

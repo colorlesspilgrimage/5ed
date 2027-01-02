@@ -613,6 +613,20 @@ priv fn is_code_buffer(s: fiveed.app.state.State) -> bool {
     }
 }
 
+/// Unpack a plain key press for panel-local handling: `(code, mods, kind)`
+/// after dropping non-key events, key releases and Alt chords.
+pub fn unpack_key(ev: terminal.Event) -> Option<(u32, u8, u8)> {
+    match ev {
+        terminal.Event.Key { code, mods, kind, key: _key, us_key: _us } => {
+            if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_ALT) != 0u8 {
+                return Option.None
+            }
+            Option.Some((code, mods, kind))
+        }
+        _ => Option.None,
+    }
+}
+
 /// Resolve `key` with `mods` in the active binding map.
 pub fn route(s: fiveed.app.state.State, key: str, mods: u8) -> Option<fiveed.config.commands.Command> {
     fiveed.config.bindings.Bindings.resolve(s.bindings, map_for(s), key, mods)
@@ -649,10 +663,6 @@ priv fn is_macro_command(cmd: fiveed.config.commands.Command) -> bool {
 // State helpers (kept here so `apply` is a single command table)
 // ---------------------------------------------------------------------------
 
-priv fn active_ix(s: fiveed.app.state.State) -> u64 {
-    fiveed.app.state.State.active_index(s)
-}
-
 /// Leave an overlay panel (git, build) back to the editor; false when
 /// the focus is already an editor or a modal surface.
 priv fn leave_overlay(mut s: fiveed.app.state.State) -> bool {
@@ -667,7 +677,7 @@ priv fn leave_overlay(mut s: fiveed.app.state.State) -> bool {
 }
 
 priv fn set_cursor(mut s: fiveed.app.state.State, at: u64) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let len = fiveed.core.buffer.Buffer.len(s.panels[i].doc.buffer)
     let clamped = if at > len { len } else { at }
     s.panels[i].view.cursor = clamped
@@ -684,19 +694,19 @@ priv fn set_cursor(mut s: fiveed.app.state.State, at: u64) {
 }
 
 priv fn move_left(mut s: fiveed.app.state.State) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     s.panels[i].view.cursor = fiveed.core.buffer.Buffer.prev(s.panels[i].doc.buffer, pos)
 }
 
 priv fn move_right(mut s: fiveed.app.state.State) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     s.panels[i].view.cursor = fiveed.core.buffer.Buffer.next(s.panels[i].doc.buffer, pos)
 }
 
 priv fn move_vertical(mut s: fiveed.app.state.State, count: u64, down: bool) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     let row = s.panels[i].doc.buffer.row(pos)
     let total = s.panels[i].doc.buffer.line_count()
@@ -718,7 +728,7 @@ priv fn move_vertical(mut s: fiveed.app.state.State, count: u64, down: bool) {
 }
 
 priv fn seek_line(mut s: fiveed.app.state.State, end: bool) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let row = s.panels[i].doc.buffer.row(s.panels[i].view.cursor)
     let line = s.panels[i].doc.buffer.line(row)
     s.panels[i].view.cursor = if end { line.1 } else { line.0 }
@@ -730,7 +740,7 @@ priv fn edit_active(
     hi: u64,
     move text: Vec<u8>,
 ) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let views = Vec.new<fiveed.core.buffer.View>()
     views.push(s.panels[i].view)
     let ok: bool = try {
@@ -750,7 +760,7 @@ priv fn edit_active(
 }
 
 priv fn delete_selection(mut s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     match fiveed.core.buffer.View.selection(s.panels[i].view) {
         .Some(range) => edit_active(mut s, range.0, range.1, Vec.new<u8>()),
         .None => false,
@@ -761,7 +771,7 @@ priv fn delete_char(mut s: fiveed.app.state.State) -> bool {
     if delete_selection(mut s) {
         return true
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     let len = fiveed.core.buffer.Buffer.len(s.panels[i].doc.buffer)
     if pos >= len {
@@ -775,7 +785,7 @@ priv fn backspace_char(mut s: fiveed.app.state.State) -> bool {
     if delete_selection(mut s) {
         return true
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     if pos == 0u64 {
         return false
@@ -785,7 +795,7 @@ priv fn backspace_char(mut s: fiveed.app.state.State) -> bool {
 }
 
 priv fn delete_line(mut s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     let row = s.panels[i].doc.buffer.row(pos)
     let line = s.panels[i].doc.buffer.line(row)
@@ -802,7 +812,7 @@ priv fn delete_line(mut s: fiveed.app.state.State) -> bool {
 }
 
 priv fn duplicate_line(mut s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     let row = s.panels[i].doc.buffer.row(pos)
     let line = s.panels[i].doc.buffer.line(row)
@@ -825,7 +835,7 @@ priv fn insert_text(mut s: fiveed.app.state.State, move text: Vec<u8>) -> bool {
     if active_read_only(s) {
         return false
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let at = s.panels[i].view.cursor
     let added = text.len()
     if edit_active(mut s, at, at, move text) {
@@ -839,7 +849,7 @@ priv fn insert_text(mut s: fiveed.app.state.State, move text: Vec<u8>) -> bool {
 }
 
 priv fn undo_active(mut s: fiveed.app.state.State, redo: bool) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let views = Vec.new<fiveed.core.buffer.View>()
     views.push(s.panels[i].view)
     let changed = if redo {
@@ -865,7 +875,7 @@ priv fn split_pane(mut s: fiveed.app.state.State, vertical: bool) -> bool {
         fiveed.app.state.State.note(mut s, "All 16 panels are in use")
         return false
     }
-    let p = active_ix(s)
+    let p = fiveed.app.state.State.active_index(s)
     let data = fiveed.core.buffer.Buffer.bytes(s.panels[p].doc.buffer)
     let id = fiveed.app.state.State.allocate(mut s)
     let pane = fiveed.app.editor.EditorPane.new(id)
@@ -891,7 +901,7 @@ priv fn close_panel(mut s: fiveed.app.state.State) -> bool {
         fiveed.app.state.State.note(mut s, "Cannot close the last panel")
         return false
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     match s.panels.try_remove(i) {
         .Some(_) => {
             let n = s.panels.len()
@@ -910,7 +920,7 @@ priv fn swap_panels(mut s: fiveed.app.state.State) -> bool {
     if n < 2u64 {
         return false
     }
-    let p = active_ix(s)
+    let p = fiveed.app.state.State.active_index(s)
     let other = (p + 1u64) % n
     s.panels.swap(p, other)
     s.active = other
@@ -927,7 +937,7 @@ priv fn quick_swap(mut s: fiveed.app.state.State) -> bool {
         fiveed.app.state.State.note(mut s, "No other buffer")
         return false
     }
-    let p = active_ix(s)
+    let p = fiveed.app.state.State.active_index(s)
     let other = (p + n - 1u64) % n
     s.panels.swap(p, other)
     fiveed.app.state.State.note(mut s, "Swapped buffer")
@@ -944,7 +954,7 @@ priv fn view_buffer_other(mut s: fiveed.app.state.State) -> bool {
             return false
         }
     }
-    let p = active_ix(s)
+    let p = fiveed.app.state.State.active_index(s)
     let n = s.panels.len()
     let other = (p + 1u64) % n
     let data = fiveed.core.buffer.Buffer.bytes(s.panels[p].doc.buffer)
@@ -979,7 +989,7 @@ priv fn new_buffer(mut s: fiveed.app.state.State) -> u64 {
 
 priv fn kill_active_buffer(mut s: fiveed.app.state.State) -> bool {
     if s.panels.len() > 1u64 {
-        let i = active_ix(s)
+        let i = fiveed.app.state.State.active_index(s)
         match s.panels.try_remove(i) {
             .Some(_) => {
                 let n = s.panels.len()
@@ -1027,7 +1037,7 @@ priv fn normalize_pane_eol(mut s: fiveed.app.state.State, i: u64) {
 /// Queue the active pane for the run loop's `flush_file_ops`, which has the
 /// file capabilities `apply` lacks; a scratch pane asks for a path first.
 priv fn save_active(mut s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     match s.panels[i].doc.path() {
         .Some(_) => {
             normalize_pane_eol(mut s, i)
@@ -1071,7 +1081,7 @@ pub fn replace_all_active(mut s: fiveed.app.state.State, find: str, repl: str) -
     if find.len() == 0u64 || s.panels.len() == 0u64 {
         return 0u64
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let text = s.panels[i].doc.buffer.bytes()
     let needle = std.bytes.of_str(find.clone())
     let flen = needle.len()
@@ -1260,7 +1270,7 @@ pub fn pick_file(mut s: fiveed.app.state.State, target: u64) -> bool {
     }
     let path = files[target].clone()
     fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-        paths: fiveed.app.jumps.one(path),
+        paths: fiveed.app.jumps.single(path),
         pane: fiveed.app.jumps.OPEN_ACTIVE,
         line: 0u64,
         column: 0u64,
@@ -1285,8 +1295,8 @@ priv fn dirty_count(s: fiveed.app.state.State) -> u64 {
 /// `Return` in a writable buffer: insert the document's line ending at the
 /// cursor (`editing.rs::editing_command` -> `newline()`).
 priv fn insert_newline(mut s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
-    let nl = newline_bytes(s, i)
+    let i = fiveed.app.state.State.active_index(s)
+    let nl = fiveed.app.editor.newline_bytes(s, i)
     insert_text(mut s, nl)
 }
 
@@ -1401,7 +1411,7 @@ pub fn expand_snippet(mut s: fiveed.app.state.State, index: u64) -> bool {
         .Some(v) => v.clone(),
         .None => return false,
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     let row = s.panels[i].doc.buffer.row(pos)
     let line = s.panels[i].doc.buffer.line(row)
@@ -1477,7 +1487,7 @@ priv fn edit_many(mut s: fiveed.app.state.State, move edits: Vec<fiveed.core.buf
     if edits.len() == 0u64 {
         return false
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let views = Vec.new<fiveed.core.buffer.View>()
     views.push(s.panels[i].view)
     let ok: bool = try {
@@ -1493,37 +1503,8 @@ priv fn edit_many(mut s: fiveed.app.state.State, move edits: Vec<fiveed.core.buf
     ok
 }
 
-priv fn indent_width_of(s: fiveed.app.state.State) -> u64 {
-    match s.config.number("indent_width") {
-        .Some(n) => {
-            let v = n.to_u64()
-            if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
-        }
-        .None => 4u64,
-    }
-}
-
-priv fn tab_width_of(s: fiveed.app.state.State) -> u64 {
-    match s.config.number("default_tab_width") {
-        .Some(n) => {
-            let v = n.to_u64()
-            if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
-        }
-        .None => 4u64,
-    }
-}
-
 priv fn indent_tabs_of(s: fiveed.app.state.State) -> bool {
     s.config.flag("indent_with_tabs", false)
-}
-
-/// Newline bytes for the active pane: its EOL mode if set, else detected.
-priv fn newline_bytes(s: fiveed.app.state.State, i: u64) -> Vec<u8> {
-    let mode = match fiveed.app.state.State.eol_mode(s, s.panels[i].id) {
-        .Some(m) => m,
-        .None => fiveed.core.endings.detect_endings(s.panels[i].doc.buffer),
-    }
-    std.bytes.of_str(fiveed.core.endings.Endings.newline(mode))
 }
 
 /// Rows touched by the selection (or the cursor row): inclusive `first..last`.
@@ -1549,7 +1530,7 @@ priv fn selected_rows(b: fiveed.core.buffer.Buffer, view: fiveed.core.buffer.Vie
 /// `comment_line`, `uncomment_line` and `comment_line_toggle` (action 0 add,
 /// 1 remove, 2 toggle: uncomment when every touched row is commented).
 priv fn comment_lines(mut s: fiveed.app.state.State, action: u64) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let (first, last) = selected_rows(b, s.panels[i].view)
     let rows = last - first + 1u64
@@ -1588,7 +1569,7 @@ priv fn comment_lines(mut s: fiveed.app.state.State, action: u64) -> bool {
 
 /// Auto-indent: mode 0 line at cursor, 1 selection range, 2 whole file.
 priv fn auto_indent(mut s: fiveed.app.state.State, mode: u64) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let view = s.panels[i].view
     let span = if mode == 2u64 {
@@ -1601,9 +1582,9 @@ priv fn auto_indent(mut s: fiveed.app.state.State, mode: u64) -> bool {
     } else {
         (view.cursor, view.cursor)
     }
-    let width = indent_width_of(s)
+    let width = fiveed.app.editor.indent_width(s)
     let tabs = indent_tabs_of(s)
-    let tab = tab_width_of(s)
+    let tab = fiveed.app.editor.tab_width(s)
     let last = b.row(span.1)
     let prefix_end = b.start(last + 1u64)
     if prefix_end > fiveed.app.editor.MAX_SYNC_INDENT_BYTES {
@@ -1643,7 +1624,7 @@ priv fn auto_indent(mut s: fiveed.app.state.State, mode: u64) -> bool {
 /// `move_line_up` / `move_line_down`: swap the cursor row with its neighbour
 /// and put the cursor at the start of the moved line.
 priv fn move_line(mut s: fiveed.app.state.State, up: bool) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
     let row = b.row(pos)
@@ -1672,7 +1653,7 @@ priv fn move_line(mut s: fiveed.app.state.State, up: bool) -> bool {
 
 /// `to_uppercase` / `to_lowercase`: selection, else the word at the cursor.
 priv fn change_case(mut s: fiveed.app.state.State, upper: bool) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
     let range = match fiveed.core.buffer.View.selection(s.panels[i].view) {
@@ -1722,7 +1703,7 @@ priv fn change_case(mut s: fiveed.app.state.State, upper: bool) -> bool {
 
 /// `clean_trailing_whitespace` / `clean_all_lines`.
 priv fn clean_trailing(mut s: fiveed.app.state.State, all_lines: bool) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let edits = Vec.new<fiveed.core.buffer.Edit>()
     let n = b.line_count()
@@ -1756,19 +1737,19 @@ priv fn clean_trailing(mut s: fiveed.app.state.State, all_lines: bool) -> bool {
 /// `open_long_braces*`: insert `{`, newline, line indent, unit, newline,
 /// line indent and `close` at the cursor (`editing.rs::write_code`).
 priv fn open_long_braces(mut s: fiveed.app.state.State, close: str) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
     let line = b.line(b.row(pos))
     let lead = fiveed.app.editor.leading(b, line)
     let cut = if lead < pos { lead } else { pos }
     let prefix = fiveed.app.editor.slice_bytes(b, line.0, cut)
-    let nl = newline_bytes(s, i)
+    let nl = fiveed.app.editor.newline_bytes(s, i)
     let data = Vec.new<u8>()
     data.push(123u8)
     data.push_bytes(nl.view_of())
     data.push_bytes(prefix.view_of())
-    fiveed.app.editor.push_indent_unit(indent_width_of(s), indent_tabs_of(s), mut data)
+    fiveed.app.editor.push_indent_unit(fiveed.app.editor.indent_width(s), indent_tabs_of(s), mut data)
     let offset = data.len()
     data.push_bytes(nl.view_of())
     data.push_bytes(prefix.view_of())
@@ -1784,7 +1765,7 @@ priv fn open_long_braces(mut s: fiveed.app.state.State, close: str) -> bool {
 /// `write_block` / `if0_off`: enclose the selected rows (or the cursor row)
 /// with `open`/`close` on their own lines (`WriteCode::Enclose`).
 priv fn enclose_lines(mut s: fiveed.app.state.State, open: str, close: str) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
     let range = match fiveed.core.buffer.View.selection(s.panels[i].view) {
@@ -1793,7 +1774,7 @@ priv fn enclose_lines(mut s: fiveed.app.state.State, open: str, close: str) -> b
     }
     let a = b.start(b.row(range.0))
     let z = b.line(b.row(range.1)).1
-    let nl = newline_bytes(s, i)
+    let nl = fiveed.app.editor.newline_bytes(s, i)
     let open_text = Vec.new<u8>()
     open_text.push_bytes(std.bytes.of_str(open).view_of())
     open_text.push_bytes(nl.view_of())
@@ -1836,7 +1817,7 @@ priv fn write_tag(mut s: fiveed.app.state.State, tag: str) -> bool {
 /// Seek a boundary and move the cursor: kind 0 alpha, 1 whitespace, 2 token,
 /// 3 whitespace-or-token.
 priv fn boundary_move(mut s: fiveed.app.state.State, right: bool, kind: u64, camel: bool) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
     let to = match kind {
@@ -1853,7 +1834,7 @@ priv fn boundary_move(mut s: fiveed.app.state.State, right: bool, kind: u64, cam
 /// Boundary deletes: 0 snipe backward, 1 snipe forward, 2 backspace alpha,
 /// 3 delete alpha (`editing.rs::editing_command`).
 priv fn boundary_delete(mut s: fiveed.app.state.State, kind: u64) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
     let range = if kind == 0u64 {
@@ -1880,7 +1861,7 @@ priv fn boundary_delete(mut s: fiveed.app.state.State, kind: u64) -> bool {
 
 /// Blank-line motions: target 0 line start, 1 line end, 2 leading indent.
 priv fn blank_line_move(mut s: fiveed.app.state.State, forward: bool, target: u64) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let row = fiveed.app.editor.blank_row(b, b.row(s.panels[i].view.cursor), forward)
     let line = b.line(row)
@@ -1956,7 +1937,7 @@ priv fn clipboard_record(mut s: fiveed.app.state.State, text: str) -> bool {
 
 /// `copy`: selection, else the current line (without its terminator).
 priv fn copy_active(mut s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let b = s.panels[i].doc.buffer
     let range = match fiveed.core.buffer.View.selection(s.panels[i].view) {
         .Some(r) => r,
@@ -1986,7 +1967,7 @@ priv fn paste_apply(mut s: fiveed.app.state.State, kind: u64, indents: bool) -> 
     if s.clipboard_history.len() == 0u64 {
         return false
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pane_id = s.panels[i].id
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
@@ -2076,7 +2057,7 @@ pub fn start_multi_paste(mut s: fiveed.app.state.State, count: u64) -> bool {
     if s.clipboard_history.len() == 0u64 {
         return false
     }
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pos = s.panels[i].view.cursor
     let st = fiveed.app.state.MultiPasteState {
         pane_id: s.panels[i].id,
@@ -2096,7 +2077,7 @@ pub fn start_multi_paste(mut s: fiveed.app.state.State, count: u64) -> bool {
 }
 
 priv fn refresh_multi_paste(mut s: fiveed.app.state.State, mut m: fiveed.app.state.MultiPasteState) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     if s.panels[i].id != m.pane_id {
         return false
     }
@@ -2150,7 +2131,7 @@ priv fn refresh_multi_paste(mut s: fiveed.app.state.State, mut m: fiveed.app.sta
 }
 
 priv fn abort_multi_paste(mut s: fiveed.app.state.State, m: fiveed.app.state.MultiPasteState) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     if s.panels[i].id != m.pane_id || !m.has_revision {
         return
     }
@@ -2188,15 +2169,20 @@ priv fn multi_paste_key(mut s: fiveed.app.state.State, ev: terminal.Event) -> (b
     let plain = (mods & 251u8) == 0u8
     let changed = false
     if plain {
-        if name == "Up" {
-            m.count = if m.count > 1u64 { m.count - 1u64 } else { 1u64 }
-            changed = refresh_multi_paste(mut s, mut m)
-        } else if name == "Down" {
-            m.count = m.count + 1u64
-            changed = refresh_multi_paste(mut s, mut m)
-        } else if name == "R" {
-            m.old_to_new = !m.old_to_new
-            changed = refresh_multi_paste(mut s, mut m)
+        match name {
+            "Up" => {
+                m.count = if m.count > 1u64 { m.count - 1u64 } else { 1u64 }
+                changed = refresh_multi_paste(mut s, mut m)
+            }
+            "Down" => {
+                m.count = m.count + 1u64
+                changed = refresh_multi_paste(mut s, mut m)
+            }
+            "R" => {
+                m.old_to_new = !m.old_to_new
+                changed = refresh_multi_paste(mut s, mut m)
+            }
+            _ => (),
         }
     }
     s.multi_paste = Option.Some(m)
@@ -2235,7 +2221,7 @@ priv fn word_prefix_start(b: fiveed.core.buffer.Buffer, pos: u64) -> Option<u64>
 /// `word_complete`: cycle candidates from words in the buffer starting with
 /// the identifier prefix, ending with the prefix itself.
 priv fn complete_word(mut s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let pane_id = s.panels[i].id
     let b = s.panels[i].doc.buffer
     let pos = s.panels[i].view.cursor
@@ -2491,7 +2477,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             if n == 0u64 {
                 tui.Action.None
             } else {
-                let cur = active_ix(s)
+                let cur = fiveed.app.state.State.active_index(s)
                 s.active = (cur + 1u64) % n
                 tui.Action.Redraw
             }
@@ -2504,7 +2490,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             if n == 0u64 {
                 tui.Action.None
             } else {
-                let cur = active_ix(s)
+                let cur = fiveed.app.state.State.active_index(s)
                 s.active = (cur + n - 1u64) % n
                 tui.Action.Redraw
             }
@@ -2699,12 +2685,12 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             if insert_text(mut s, std.bytes.of_str("_")) { tui.Action.Redraw } else { tui.Action.None }
         }
         .SetMark => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             s.panels[i].view.mark = Option.Some(s.panels[i].view.cursor)
             tui.Action.Redraw
         }
         .CursorMarkSwap => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             match s.panels[i].view.mark {
                 .Some(m) => {
                     let cur = s.panels[i].view.cursor
@@ -2716,7 +2702,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             }
         }
         .SelectAll => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             let len = fiveed.core.buffer.Buffer.len(s.panels[i].doc.buffer)
             s.panels[i].view.mark = Option.Some(0u64)
             s.panels[i].view.cursor = len
@@ -2761,7 +2747,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             tui.Action.Redraw
         }
         .GotoEndOfFile => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             let len = fiveed.core.buffer.Buffer.len(s.panels[i].doc.buffer)
             set_cursor(mut s, len)
             tui.Action.Redraw
@@ -2775,12 +2761,12 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             tui.Action.Redraw
         }
         .LeftAdjustView => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             s.panels[i].left = 0u64
             tui.Action.Redraw
         }
         .CenterView => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             let row = s.panels[i].doc.buffer.row(s.panels[i].view.cursor)
             let half = PAGE_ROWS / 2u64
             s.panels[i].top = if row > half { row - half } else { 0u64 }
@@ -3026,7 +3012,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             // "Responds to a file that changed on disk: reloads its buffer when
             // the buffer has no unsaved changes and reload_changed_files is
             // true, and otherwise prints a message."
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             if s.panels[i].dirty() {
                 fiveed.app.state.State.note(mut s, "Modified externally, and has unsaved changes")
                 tui.Action.None
@@ -3320,11 +3306,11 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
         // pane (`buffers.rs::related_file`); the reads go through the `Open`
         // job, so `apply` only queues the spec.
         .OpenFileInQuotes => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             match fiveed.app.jumps.quoted_path(s, i) {
                 .Some(path) => {
                     fiveed.app.jumps.queue_open(mut s, fiveed.app.jumps.OpenSpec {
-                        paths: fiveed.app.jumps.one(path),
+                        paths: fiveed.app.jumps.single(path),
                         pane: fiveed.app.jumps.OPEN_OTHER,
                         line: 0u64,
                         column: 0u64,
@@ -3340,7 +3326,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             }
         }
         .OpenMatchingFileCpp => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             match s.panels[i].doc.path() {
                 .Some(path) => {
                     let candidates = fiveed.app.jumps.cpp_candidates(path.clone())
@@ -3415,7 +3401,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
 
         // --- reload / reopen: queue a forced disk read (app/jobs) ------------
         .ReloadFromDisk => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             match s.panels[i].doc.path() {
                 .Some(_) => {
                     s.pending.push(fiveed.app.state.Msg.ReloadFromDisk)
@@ -3425,7 +3411,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             }
         }
         .Reopen => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             match s.panels[i].doc.path() {
                 .Some(_) => {
                     s.pending.push(fiveed.app.state.Msg.Reopen)
@@ -3437,7 +3423,7 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
 
         // --- EOL conversion (applied to the buffer on save) ------------------
         .SetEolModeFromContents => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             let mode = fiveed.core.endings.detect_endings(s.panels[i].doc.buffer)
             let id = s.panels[i].id
             fiveed.app.state.State.set_eol_mode(mut s, id, mode)
@@ -3450,21 +3436,21 @@ pub fn apply(mut s: fiveed.app.state.State, cmd: fiveed.config.commands.Command)
             tui.Action.Redraw
         }
         .SetEolModeToBinary => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             let id = s.panels[i].id
             fiveed.app.state.State.set_eol_mode(mut s, id, fiveed.core.endings.Endings.Binary)
             fiveed.app.state.State.note(mut s, "Binary mode, keep original line endings")
             tui.Action.Redraw
         }
         .SetEolModeToCrlf => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             let id = s.panels[i].id
             fiveed.app.state.State.set_eol_mode(mut s, id, fiveed.core.endings.Endings.Crlf)
             fiveed.app.state.State.note(mut s, "Convert to CRLF on save")
             tui.Action.Redraw
         }
         .SetEolModeToLf => {
-            let i = active_ix(s)
+            let i = fiveed.app.state.State.active_index(s)
             let id = s.panels[i].id
             fiveed.app.state.State.set_eol_mode(mut s, id, fiveed.core.endings.Endings.Lf)
             fiveed.app.state.State.note(mut s, "Convert to LF on save")
@@ -3575,7 +3561,7 @@ priv fn plain_space(ev: terminal.Event) -> bool {
 /// The `*agent*` output buffer is read-only: Command-mode Enter keeps its
 /// `if_read_only_goto_position` binding and typed text does not edit it.
 priv fn active_read_only(s: fiveed.app.state.State) -> bool {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     if i >= s.panels.len() {
         return false
     }
@@ -3596,7 +3582,7 @@ priv fn plain_v(ev: terminal.Event) -> bool {
 /// Enter visual mode: drop the mark on the cursor so motions grow the
 /// selection.
 priv fn enter_visual(mut s: fiveed.app.state.State) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     let cursor = s.panels[i].view.cursor
     s.edit_mode = fiveed.app.state.EditMode.Visual
     s.panels[i].view.mark = Option.Some(cursor)
@@ -3607,7 +3593,7 @@ priv fn enter_visual(mut s: fiveed.app.state.State) {
 
 /// Leave visual mode: clear the mark and return to Command mode.
 priv fn leave_visual(mut s: fiveed.app.state.State) {
-    let i = active_ix(s)
+    let i = fiveed.app.state.State.active_index(s)
     s.edit_mode = fiveed.app.state.EditMode.Command
     s.panels[i].view.mark = Option.None
     s.space_pending = false

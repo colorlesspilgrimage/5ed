@@ -258,10 +258,20 @@ priv fn compile(kind: u32, src: std.ffi.CStr, lib: Lib) -> u32 needs { GlSys } {
     sh
 }
 
+/// Largest pbuffer edge `Context.open` accepts. The terminal-reported pixel
+/// size is untrusted input, and a multi-gigapixel pbuffer is a cheap way to
+/// stall the graphics worker or make the driver allocate hard; a larger
+/// request fails soft to the cell-mask tier.
+pub const MAX_DIM: u32 = 16384u32
+
 /// Open an offscreen context that can render bands up to `max_w` x `max_h`
-/// pixels. `None` when the platform has no usable EGL (no driver, no display)
-/// or the shader does not compile: callers keep the cell masks.
+/// pixels. `None` when the platform has no usable EGL (no driver, no display),
+/// the size is zero or absurd, or the shader does not compile: callers keep
+/// the cell masks.
 pub fn Context.open(max_w: u32, max_h: u32) -> Option<Context> needs { GlSys } {
+    if max_w == 0u32 || max_h == 0u32 || max_w > MAX_DIM || max_h > MAX_DIM {
+        return Option.None
+    }
     let lib = match Lib.load() {
         .Some(l) => l,
         .None => return Option.None,

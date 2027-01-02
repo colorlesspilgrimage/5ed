@@ -1,12 +1,20 @@
 namespace fiveed.gfx
 
-test "gfx: reply_ok reads a graphics OK frame out of a reply burst" {
-    let ok: [u8] = b"\x1b_Gi=31337;OK\x1b\\\x1b[?62;52;c"
+test "gfx: reply_ok accepts only our exact OK reply frame" {
+    let ok: [u8] = b"\x1b_Gi=31337;OK\x1b\\"
     assert reply_ok(ok)
-    let no: [u8] = b"\x1b_Gi=31337;EINVAL:bad\x1b\\\x1b[?62;4c"
+    let no: [u8] = b"\x1b_Gi=31337;EINVAL:bad\x1b\\"
     assert !reply_ok(no)
     let da1_only: [u8] = b"\x1b[?62;4;22;28;52c"
     assert !reply_ok(da1_only)
+    // Another image's OK reply, or a burst with bytes around the frame, does
+    // not answer our query (the decoder hands us one string span per reply).
+    let other: [u8] = b"\x1b_Gi=7;OK\x1b\\"
+    assert !reply_ok(other)
+    let burst: [u8] = b"\x1b_Gi=31337;OK\x1b\\\x1b[?62;52;c"
+    assert !reply_ok(burst)
+    let prefixed: [u8] = b"\x1b[?62;52;c\x1b_Gi=31337;OK\x1b\\"
+    assert !reply_ok(prefixed)
 }
 
 test "gfx: transmit frames the header, chunks the payload and ends with ST" {

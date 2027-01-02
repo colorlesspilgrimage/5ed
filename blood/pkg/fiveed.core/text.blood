@@ -19,62 +19,68 @@ pub fn char_len(data: [u8], pos: u64) -> u64 {
     if pos >= data.len() {
         return 1
     }
-    let b0 = data[pos]
-    if b0 < 128 {
-        return 1
-    }
-    if b0 >= 194 && b0 <= 223 {
-        if pos + 2 <= data.len() && is_cont(data[pos + 1]) {
-            return 2
-        }
-        return 1
-    }
-    if b0 >= 224 && b0 <= 239 {
-        if pos + 3 > data.len() {
-            return 1
-        }
-        let b1 = data[pos + 1]
-        if !is_cont(data[pos + 2]) {
-            return 1
-        }
-        let first_ok = if b0 == 224 {
-            b1 >= 160 && b1 <= 191
-        } else if b0 == 237 {
-            b1 >= 128 && b1 <= 159
-        } else {
-            is_cont(b1)
-        }
-        if first_ok {
-            return 3
-        }
-        return 1
-    }
-    if b0 >= 240 && b0 <= 244 {
-        if pos + 4 > data.len() {
-            return 1
-        }
-        let b1 = data[pos + 1]
-        if !is_cont(data[pos + 2]) || !is_cont(data[pos + 3]) {
-            return 1
-        }
-        let first_ok = if b0 == 240 {
-            b1 >= 144 && b1 <= 191
-        } else if b0 == 244 {
-            b1 >= 128 && b1 <= 143
-        } else {
-            is_cont(b1)
-        }
-        if first_ok {
-            return 4
-        }
-        return 1
-    }
-    1
+    std.bytes.utf8_step(data, pos) ?? 1
 }
 
 /// Whether `pos` starts a character boundary in `data`.
 pub fn is_char_boundary(data: [u8], pos: u64) -> bool {
     pos == 0 || pos >= data.len() || !is_cont(data[pos])
+}
+
+/// Byte length of the UTF-8 sequence at `data[pos]`, with the same
+/// "invalid or truncated is one byte" rule as `char_len`.
+pub fn utf8_len(data: [u8], pos: u64) -> u64 {
+    char_len(data, pos)
+}
+
+/// Decoded code point at `data[pos]` and its byte length. An invalid or
+/// truncated sequence yields the raw byte and length 1; `pos` at the end
+/// yields `(0, 0)`.
+pub fn char_at(data: [u8], pos: u64) -> (u32, u64) {
+    if pos >= data.len() {
+        return (0u32, 0u64)
+    }
+    let decoded: Result<std.text.Decoded, std.Malformed> = try std.bytes.decode_utf8_at(data, pos)
+    match decoded {
+        .Ok(d) => (d.c.to_u64().to_u32(), d.len),
+        .Err(_) => (data[pos].to_u32(), 1u64),
+    }
+}
+
+/// True for the ASCII whitespace bytes of the Unicode White_Space set
+/// (space, tab, LF, VT, FF, CR). `std.text.is_ascii_space` leaves out VT.
+pub fn is_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+}
+
+/// Byte length of the Unicode whitespace character at `data[pos]`, or 0.
+/// Matches Rust `str::trim_start` (the Unicode White_Space set).
+pub fn space_len(data: [u8], pos: u64) -> u64 {
+    if pos >= data.len() {
+        return 0u64
+    }
+    let b = data[pos]
+    if b < 128u8 {
+        if is_space(b) {
+            return 1u64
+        }
+        return 0u64
+    }
+    let (c, len) = char_at(data, pos)
+    let is_ws = c == 0x85u32
+        || c == 0xA0u32
+        || c == 0x1680u32
+        || (c >= 0x2000u32 && c <= 0x200Au32)
+        || c == 0x2028u32
+        || c == 0x2029u32
+        || c == 0x202Fu32
+        || c == 0x205Fu32
+        || c == 0x3000u32
+    if is_ws {
+        len
+    } else {
+        0u64
+    }
 }
 
 /// Next character boundary after `pos`; a CRLF pair moves as one unit, as in
@@ -109,11 +115,49 @@ pub fn prev_boundary(data: [u8], pos: u64) -> u64 {
 /// Whether `c` is part of an identifier: ASCII alphanumeric, `_`, or a
 /// non-ASCII byte (UTF-8 text counts as word characters).
 pub fn is_word(c: u8) -> bool {
-    (c >= 48 && c <= 57)
-        || (c >= 65 && c <= 90)
-        || (c >= 97 && c <= 122)
-        || c == 95
-        || c >= 128
+    std.text.is_ascii_alnum(c) || c == 95u8 || c >= 128u8
+}
+
+/// Whether `b` is an ASCII identifier byte: alphanumeric or `_`. Unlike
+/// `is_word` a non-ASCII byte is not a word byte.
+pub fn is_word_byte(b: u8) -> bool {
+    std.text.is_ascii_alnum(b) || b == 95u8
+}
+
+/// End of the leading space/tab run of `data[start..end]`. Callers that must
+/// bound a pathological line pass a capped `end`.
+pub fn leading(data: [u8], start: u64, end: u64) -> u64 {
+    let len = data.len()
+    let hi = if end > len { len } else { end }
+    let at = if start > hi { hi } else { start }
+    let i = at
+    while i < hi {
+        let b = data[i]
+        if b != 32u8 && b != 9u8 {
+            return i
+        }
+        i += 1u64
+    }
+    hi
+}
+
+/// Column after advancing from `at` to `end` with tab stops of `tab`; every
+/// non-tab character counts one cell (the layout column of a line).
+pub fn advance_column(data: [u8], at: u64, end: u64, tab: u64, col: u64) -> u64 {
+    let t = if tab < 1u64 { 1u64 } else { tab }
+    let len = data.len()
+    let hi = if end > len { len } else { end }
+    let c = col
+    let i = at
+    while i < hi {
+        if data[i] == 9u8 {
+            c = c + (t - c % t)
+        } else {
+            c = c + 1u64
+        }
+        i = next_boundary(data, i)
+    }
+    c
 }
 
 /// Start of the run of word bytes containing `pos`.
@@ -134,11 +178,6 @@ pub fn word_end(data: [u8], pos: u64) -> u64 {
         at += 1
     }
     at
-}
-
-/// Display width of `s` in cells.
-pub fn width(s: str) -> u64 {
-    std.text.str_width(s)
 }
 
 /// Display width of the character starting at `data[pos]`; an invalid byte

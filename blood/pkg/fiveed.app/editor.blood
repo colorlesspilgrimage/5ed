@@ -156,11 +156,8 @@ priv fn pane_wraps(s: fiveed.app.state.State, p: EditorPane) -> bool {
     }
 }
 
-priv fn tab_width(s: fiveed.app.state.State) -> u64 {
-    let w = match s.config.number("default_tab_width") {
-        .Some(n) => n.to_u64(),
-        .None => 4u64,
-    }
+pub fn tab_width(s: fiveed.app.state.State) -> u64 {
+    let w = (s.config.number("default_tab_width") ?? 4u32).to_u64()
     if w < 1u64 {
         1u64
     } else if w > 64u64 {
@@ -168,6 +165,19 @@ priv fn tab_width(s: fiveed.app.state.State) -> u64 {
     } else {
         w
     }
+}
+
+/// Spaces per indent level (`indent_width`, clamped 1..64, default 4).
+pub fn indent_width(s: fiveed.app.state.State) -> u64 {
+    let v = (s.config.number("indent_width") ?? 4u32).to_u64()
+    if v < 1u64 { 1u64 } else if v > 64u64 { 64u64 } else { v }
+}
+
+/// Newline bytes for pane `i`: its EOL mode if set, else detected.
+pub fn newline_bytes(s: fiveed.app.state.State, i: u64) -> Vec<u8> {
+    let mode = fiveed.app.state.State.eol_mode(s, s.panels[i].id)
+        ?? fiveed.core.endings.detect_endings(s.panels[i].doc.buffer)
+    std.bytes.of_str(fiveed.core.endings.Endings.newline(mode))
 }
 
 /// 0 none, 1 error, 2 warning, 3 other: the diagnostic severity of 1-based
@@ -456,16 +466,10 @@ priv fn draw_pane_body(
     if body_h == 0u64 || content_w == 0u64 {
         return
     }
-    let pane = match s.panels.get_view(ix) {
-        .Some(p) => p,
-        .None => return,
-    }
-    match fiveed.app.agent_panel.replay_frame_for(s, pane.id) {
-        .Some(frame) => {
-            draw_replay_body(s, mut v, content_w, body_h, pane, frame)
-            return
-        }
-        .None => (),
+    let .Some(pane) = s.panels.get_view(ix) else { return }
+    if fiveed.app.agent_panel.replay_frame_for(s, pane.id) is .Some(frame) {
+        draw_replay_body(s, mut v, content_w, body_h, pane, frame)
+        return
     }
     let th = v.theme()
     let active = ix == fiveed.app.state.State.active_index(s)
@@ -687,9 +691,10 @@ priv fn draw_one(
     ix: u64,
     count: u64,
 ) {
-    let title = match s.panels.get_view(ix) {
-        .Some(pane) => pane_title(pane),
-        .None => "5ed".clone(),
+    let title = if s.panels.get_view(ix) is .Some(pane) {
+        pane_title(pane)
+    } else {
+        "5ed".clone()
     }
     let key = pane_key(ix, count)
     let cols = v.width().to_u64()
@@ -920,9 +925,9 @@ pub fn is_word_byte(c: u8) -> bool {
     (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8 || c >= 128u8
 }
 
-/// ASCII whitespace as `u8::is_ascii_whitespace`.
+/// ASCII whitespace as `u8::is_ascii_whitespace` plus vertical tab.
 pub fn is_ascii_space(c: u8) -> bool {
-    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8
+    std.text.is_ascii_space(c) || c == 11u8
 }
 
 /// End of the leading space/tab run of a line, capped at `MAX_SCAN`.

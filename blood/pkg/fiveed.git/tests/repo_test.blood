@@ -63,33 +63,33 @@ test "porcelain status detects an unborn branch" {
     let parsed = parse_porcelain_status("## No commits yet on main\0?? a\0")?
     assert parsed.0 == "No commits yet on main"
     assert parsed.1.len() == 1u64
-    assert head_is_unborn(parsed.0)
-    assert head_is_unborn("Initial commit on main")
-    assert !head_is_unborn("main...origin/main")
+    assert fiveed.git.model.unborn(parsed.0)
+    assert fiveed.git.model.unborn("Initial commit on main")
+    assert !fiveed.git.model.unborn("main...origin/main")
 }
 
 test "labels escape controls and truncate on a character boundary" {
-    assert escape_label("a\nb\tc") == "a\\nb\\tc"
-    assert escape_label("a\u{0001}b") == "a\u{FFFD}b"
+    assert fiveed.git.model.display_label("a\nb\tc") == "a\\nb\\tc"
+    assert fiveed.git.model.display_label("a\u{0001}b") == "a\u{FFFD}b"
     let long: str = "x"
     let i: u64 = 0u64
     while i < 5000u64 {
         long = "${long}x"
         i = i + 1u64
     }
-    let cut: str = escape_label(long)
+    let cut: str = fiveed.git.model.display_label(long)
     assert cut.len() == 4096u64 + "…".len()
     assert std.text.ends_with(cut, "…")
 }
 
 test "reference names refuse empty, option-like and NUL names" {
-    assert clean_ref_text("main")? == "main"
-    assert clean_ref_text("feature/x")? == "feature/x"
-    let empty = try { clean_ref_text("")? } catch { _ => "rejected" }
+    assert fiveed.git.model.check_ref("main")? == "main"
+    assert fiveed.git.model.check_ref("feature/x")? == "feature/x"
+    let empty = try { fiveed.git.model.check_ref("")? } catch { _ => "rejected" }
     assert empty == "rejected"
-    let dash = try { clean_ref_text("-x")? } catch { _ => "rejected" }
+    let dash = try { fiveed.git.model.check_ref("-x")? } catch { _ => "rejected" }
     assert dash == "rejected"
-    let nul = try { clean_ref_text("a\0b")? } catch { _ => "rejected" }
+    let nul = try { fiveed.git.model.check_ref("a\0b")? } catch { _ => "rejected" }
     assert nul == "rejected"
 }
 

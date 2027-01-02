@@ -163,48 +163,6 @@ priv fn checked_commit(commit: str) -> str fails { fiveed.git.process.GitError }
     commit.clone()
 }
 
-/// Refuse empty, leading `-`, or NUL reference names.
-priv fn clean_ref(reference: str) -> str fails { fiveed.git.process.GitError } {
-    if reference.len() == 0u64 || std.text.starts_with(reference, "-") || has_byte(reference, 0u8) {
-        fail fiveed.git.process.GitError.InvalidReference
-    }
-    reference.clone()
-}
-
-/// Whether any byte of `s` equals `want`.
-priv fn has_byte(s: str, want: u8) -> bool {
-    let n: u64 = s.len()
-    let i: u64 = 0u64
-    while i < n {
-        if std.text.byte(s, i) == want {
-            return true
-        }
-        i = i + 1u64
-    }
-    false
-}
-
-/// Escape newlines/tabs, clean controls and truncate a display label.
-/// `fiveed.git.model.label` is private to its namespace, so history keeps its
-/// own copy of the rule (Reference: lib.rs `label`).
-priv fn label(s: str) -> str {
-    let escaped: str = if std.text.contains(s, "\n") || std.text.contains(s, "\t") {
-        std.text.replace(std.text.replace(s, "\n", "\\n"), "\t", "\\t")
-    } else {
-        s.clone()
-    }
-    truncate(fiveed.git.model.clean(escaped), 4096u64)
-}
-
-/// Truncate to `max` bytes at a char boundary, appending `…`.
-priv fn truncate(s: str, max: u64) -> str {
-    if s.len() <= max {
-        return s.clone()
-    }
-    let end: u64 = s.floor_char_boundary(max)
-    "${s[0u64..end]}…"
-}
-
 /// One ASCII byte as text (diff-tree status letters).
 priv fn byte_text(b: u8) -> str {
     let s: str = ""
@@ -214,28 +172,6 @@ priv fn byte_text(b: u8) -> str {
         std.text.push(mut s, "?")
     }
     s
-}
-
-/// `splitn` in the reference: at most `max` parts, the last one holding the
-/// remainder.
-priv fn splitn(s: str, sep: str, max: u64) -> Vec<str> {
-    let parts: Vec<str> = Vec.new()
-    if max == 0u64 {
-        return parts
-    }
-    let n: u64 = s.len()
-    let at: u64 = 0u64
-    while parts.len() + 1u64 < max {
-        match std.text.find_sub_in(s, at, n, sep) {
-            .Some(hit) => {
-                parts.push(s[at..hit].clone())
-                at = hit + sep.len()
-            },
-            .None => break,
-        }
-    }
-    parts.push(s[at..n].clone())
-    parts
 }
 
 /// The pure part of `log`: parse `git log --format=%x1f%H%x1f%h%x1f%D%x1f%P%x1f%s`
@@ -251,7 +187,7 @@ pub fn parse_log(bytes: [u8], mut rows: Vec<fiveed.git.model.Row>) -> Info {
         }
         let lanes: str = line[0u64..sep].clone()
         let rest: str = line[sep + 1u64..].clone()
-        let fields: Vec<str> = splitn(rest, "\x1f", 5u64)
+        let fields: Vec<str> = std.text.splitn(rest, "\x1f", 5u64)
         if fields.len() < 5u64 {
             continue
         }
@@ -265,7 +201,7 @@ pub fn parse_log(bytes: [u8], mut rows: Vec<fiveed.git.model.Row>) -> Info {
         }
         let decorated: str = if refs.len() == 0u64 { "" } else { "(${refs}) " }
         rows.push(fiveed.git.model.Row {
-            label: label("${lanes}${short} ${decorated}${subject}"),
+            label: fiveed.git.model.display_label("${lanes}${short} ${decorated}${subject}"),
             item: fiveed.git.model.Item.Commit { id: full.clone() },
             current: false,
         })
@@ -273,68 +209,11 @@ pub fn parse_log(bytes: [u8], mut rows: Vec<fiveed.git.model.Row>) -> Info {
             hash: full.clone(),
             short: short.clone(),
             parents: std.text.split_whitespace(parents).len(),
-            refs: truncate(fiveed.git.model.clean(refs), 4096u64),
-            subject: truncate(fiveed.git.model.clean(subject), 4096u64),
+            refs: fiveed.git.model.truncate(fiveed.git.model.clean(refs), 4096u64),
+            subject: fiveed.git.model.truncate(fiveed.git.model.clean(subject), 4096u64),
         })
     }
     info
-}
-
-/// Run one read command and return its stdout bytes.
-priv fn read_bytes(
-    mut runner: fiveed.git.process.Runner,
-    root: str,
-    args: [str],
-) -> std.bytes.Bytes needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let out: fiveed.git.process.Output = runner.run(root, args, Option.None, false)?
-    let fiveed.git.process.Output { bytes, status, error } = out
-    if status != 0 {
-        fail fiveed.git.process.GitError.Failed { message: error }
-    }
-    bytes
-}
-
-/// The first non-blank line of `out`, else of `err`, else empty.
-priv fn first_line(out: str, err: str) -> str {
-    for line in out.lines() {
-        if std.text.trim(line).len() > 0u64 {
-            return line.clone()
-        }
-    }
-    for line in err.lines() {
-        if std.text.trim(line).len() > 0u64 {
-            return line.clone()
-        }
-    }
-    ""
-}
-
-/// Run one command that may change the repository and summarize it for the
-/// log: `git <subcommand>  <first line of output>`.
-priv fn write(
-    mut runner: fiveed.git.process.Runner,
-    root: str,
-    args: [str],
-    env: [(str, str)],
-) -> str needs {
-    std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
-} fails { fiveed.git.process.GitError } {
-    let out: fiveed.git.process.Output = runner.run_with(root, args, Option.None, true, env)?
-    let fiveed.git.process.Output { bytes, status, error } = out
-    if status != 0 {
-        if error.len() == 0u64 {
-            fail fiveed.git.process.GitError.Failed {
-                message: std.bytes.Bytes.into_str_lossy(move bytes)
-            }
-        }
-        fail fiveed.git.process.GitError.Failed { message: error }
-    }
-    let out_text: str = std.bytes.Bytes.into_str_lossy(move bytes)
-    let line: str = first_line(out_text, error)
-    let command: str = if args.len() > 0u64 { args[0].clone() } else { "" }
-    "git ${command}  ${line}"
 }
 
 // ---------------------------------------------------------------------------
@@ -419,12 +298,11 @@ priv fn collect_decorations(
             } catch {
                 _ => return Option.None,
             }
-            match peeled_opt {
-                .Some(pc) => decos.push((
+            if peeled_opt is .Some(pc) {
+                decos.push((
                     pc.0.to_hex(), 3u64, pc.1.committer.timestamp,
                     "refs/stash".clone(), "refs/stash".clone(),
-                )),
-                .None => (),
+                ))
             }
         },
         .None => (),
@@ -621,7 +499,7 @@ pub fn pkg_log(
         }
         let decorated: str = if refs_s.len() == 0u64 { "" } else { "(${refs_s}) " }
         out_rows.push(fiveed.git.model.Row {
-            label: label("${short} ${decorated}${subject_raw}"),
+            label: fiveed.git.model.display_label("${short} ${decorated}${subject_raw}"),
             item: fiveed.git.model.Item.Commit { id: hex.clone() },
             current: false,
         })
@@ -629,8 +507,8 @@ pub fn pkg_log(
             hash: hex.clone(),
             short,
             parents: e.commit.parents.len(),
-            refs: truncate(fiveed.git.model.clean(refs_s), 4096u64),
-            subject: truncate(fiveed.git.model.clean(subject_raw), 4096u64),
+            refs: fiveed.git.model.truncate(fiveed.git.model.clean(refs_s), 4096u64),
+            subject: fiveed.git.model.truncate(fiveed.git.model.clean(subject_raw), 4096u64),
         })
     }
     let ri: u64 = 0u64
@@ -817,7 +695,7 @@ pub fn pkg_commit_files(root: str, commit: str) -> Option<Vec<fiveed.git.model.R
         }
         let text_label: str = "${byte_text(letter)}  ${d.path}"
         rows.push(fiveed.git.model.Row {
-            label: label(text_label),
+            label: fiveed.git.model.display_label(text_label),
             item: fiveed.git.model.Item.File {
                 change: fiveed.git.model.Change {
                     status: fiveed.git.model.Status.from_porcelain(letter, 32u8),
@@ -926,13 +804,15 @@ pub fn pkg_commit_file_diff(
         }
         let old_oid: Option<git.Oid> = d.old_oid.clone()
         let new_oid: Option<git.Oid> = d.new_oid.clone()
-        match old_oid.clone() {
-            .Some(id) => if !fiveed.git.pkgread.short_ok(store, id, 7u64) { return Option.None },
-            .None => (),
+        if old_oid is .Some(id) {
+            if !fiveed.git.pkgread.short_ok(store, id.clone(), 7u64) {
+                return Option.None
+            }
         }
-        match new_oid.clone() {
-            .Some(id) => if !fiveed.git.pkgread.short_ok(store, id, 7u64) { return Option.None },
-            .None => (),
+        if new_oid is .Some(id) {
+            if !fiveed.git.pkgread.short_ok(store, id.clone(), 7u64) {
+                return Option.None
+            }
         }
         let old_buf: Vec<u8> = match old_oid.clone() {
             .Some(id) => try {
@@ -1032,10 +912,8 @@ pub fn log_traced(
     std.sys.Env,
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
-    let pkg: Option<Info> = pkg_log(root, count, graph, mut rows)
-    match pkg {
-        .Some(info) => return (info, true),
-        .None => (),
+    if pkg_log(root, count, graph, mut rows) is .Some(info) {
+        return (info, true)
     }
     let args: Vec<str> = Vec.new()
     args.push("log")
@@ -1047,7 +925,7 @@ pub fn log_traced(
     args.push(LOG_FORMAT.clone())
     args.push("HEAD")
     args.push("--")
-    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    let bytes: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, args)?
     (parse_log(bytes.view_of(), mut rows), false)
 }
 
@@ -1075,29 +953,8 @@ pub fn reflog_subject(
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let args: Vec<str> = ["reflog", "--no-show-signature", "-n", "1", "--format=%gs"].to_vec()
-    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    let bytes: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, args)?
     std.text.trim(std.bytes.Bytes.into_str_lossy(move bytes))
-}
-
-/// `Info.reflog` for a refresh: `None` when the repository is unborn, when
-/// the reflog cannot be read, or when the subject is empty.
-pub fn latest_reflog(
-    mut runner: fiveed.git.process.Runner,
-    root: str,
-    unborn: bool,
-) -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys } {
-    if unborn {
-        return Option.None
-    }
-    let subject: Option<str> = try {
-        Option.Some(reflog_subject(mut runner, root)?)
-    } catch {
-        _ => Option.None,
-    }
-    match subject {
-        .Some(s) => if s.len() == 0u64 { Option.None } else { Option.Some(s) },
-        .None => Option.None,
-    }
 }
 
 /// One interactive rebase step on `commit` (`state` is the snapshot the row
@@ -1113,7 +970,7 @@ priv fn rebase(
     std.sys.Process, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let commit: str = checked_commit(commit)?
-    let head_bytes: std.bytes.Bytes = read_bytes(
+    let head_bytes: std.bytes.Bytes = fiveed.git.process.run_read(
         mut runner, root, ["rev-parse", "--verify", "HEAD"].to_vec(),
     )?
     let head: str = std.text.trim(std.bytes.Bytes.into_str_lossy(move head_bytes))
@@ -1147,14 +1004,14 @@ priv fn rebase(
         if std.text.trim(message).len() == 0u64 {
             fail fiveed.git.process.GitError.CommitMessageEmpty
         }
-        if has_byte(message, 0u8) {
+        if message.contains("\x00") {
             fail fiveed.git.process.GitError.Failed { message: "The message contains a NUL byte" }
         }
     }
     // Walk from HEAD by first parents and refuse merges: a rebase would
     // flatten them.
     let walk_args: Vec<str> = ["rev-list", "--parents", "-n${index + 2u64}", "HEAD", "--"].to_vec()
-    let walk_bytes: std.bytes.Bytes = read_bytes(mut runner, root, walk_args)?
+    let walk_bytes: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, walk_args)?
     let walk_text: str = std.bytes.Bytes.into_str_lossy(move walk_bytes)
     let walk: Vec<Vec<str>> = Vec.new()
     for line in walk_text.lines() {
@@ -1230,7 +1087,7 @@ priv fn rebase(
         env.push(("GIT_EDITOR", MESSAGE_EDITOR.clone()))
         env.push(("FIVEED_GIT_MESSAGE", message.clone()))
     }
-    let log_line: str = write(mut runner, root, args, env)?
+    let log_line: str = fiveed.git.process.run_write_env(mut runner, root, args, Option.None, env)?
     if step is .Edit {
         return "The rebase stopped at the commit. Change it, then continue the rebase (m)"
     }
@@ -1254,13 +1111,13 @@ pub fn Edit.run(
             let name: str = checked_commit(commit)?
             let args: Vec<str> = ["switch", "--detach", "--", name].to_vec()
             let env: Vec<(str, str)> = Vec.new()
-            write(mut runner, root, args, env)?
+            fiveed.git.process.run_write_env(mut runner, root, args, Option.None, env)?
         },
         .FixupStaged { commit } => {
             let name: str = checked_commit(commit)?
             let args: Vec<str> = ["commit", "-q", "--fixup=${name}"].to_vec()
             let env: Vec<(str, str)> = Vec.new()
-            write(mut runner, root, args, env)?
+            fiveed.git.process.run_write_env(mut runner, root, args, Option.None, env)?
         },
         .Reset { commit, mode } => {
             let name: str = checked_commit(commit)?
@@ -1271,11 +1128,11 @@ pub fn Edit.run(
             }
             let args: Vec<str> = ["reset", flag, name, "--"].to_vec()
             let env: Vec<(str, str)> = Vec.new()
-            write(mut runner, root, args, env)?
+            fiveed.git.process.run_write_env(mut runner, root, args, Option.None, env)?
         },
         .Revert { commit } => {
             let name: str = checked_commit(commit)?
-            let parents: std.bytes.Bytes = read_bytes(
+            let parents: std.bytes.Bytes = fiveed.git.process.run_read(
                 mut runner, root, ["rev-list", "--parents", "-n1", name.clone(), "--"].to_vec(),
             )?
             let count: u64 = std.text.split_whitespace(
@@ -1290,7 +1147,7 @@ pub fn Edit.run(
             }
             args.push(name)
             let env: Vec<(str, str)> = Vec.new()
-            write(mut runner, root, args, env)?
+            fiveed.git.process.run_write_env(mut runner, root, args, Option.None, env)?
         },
         .CherryPick { commits } => {
             if commits.len() == 0u64 {
@@ -1302,7 +1159,7 @@ pub fn Edit.run(
                 args.push(checked_commit(c.clone())?)
             }
             let env: Vec<(str, str)> = Vec.new()
-            write(mut runner, root, args, env)?
+            fiveed.git.process.run_write_env(mut runner, root, args, Option.None, env)?
         },
         .Undo { subject } => {
             let latest: str = reflog_subject(mut runner, root)?
@@ -1311,14 +1168,14 @@ pub fn Edit.run(
             }
             let args: Vec<str> = match undo_plan(subject) {
                 .Checkout { target } => {
-                    let name: str = clean_ref(target)?
+                    let name: str = fiveed.git.model.check_ref(target)?
                     ["checkout", name, "--"].to_vec()
                 },
                 .Soft => ["reset", "--soft", "HEAD@{1}"].to_vec(),
                 .Keep => ["reset", "--keep", "HEAD@{1}"].to_vec(),
             }
             let env: Vec<(str, str)> = Vec.new()
-            write(mut runner, root, args, env)?
+            fiveed.git.process.run_write_env(mut runner, root, args, Option.None, env)?
         },
     }
 }
@@ -1388,7 +1245,7 @@ pub fn parse_diff_tree(bytes: [u8]) -> Vec<fiveed.git.model.Row> {
             Option.None
         }
         rows.push(fiveed.git.model.Row {
-            label: label(text_label),
+            label: fiveed.git.model.display_label(text_label),
             item: fiveed.git.model.Item.File {
                 change: fiveed.git.model.Change {
                     status: fiveed.git.model.Status.from_porcelain(x, 32u8),
@@ -1412,15 +1269,14 @@ pub fn commit_files_work(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
-    match pkg_commit_files(root, name.clone()) {
-        .Some(rows) => return rows,
-        .None => (),
+    if pkg_commit_files(root, name.clone()) is .Some(rows) {
+        return rows
     }
     let args: Vec<str> = [
         "diff-tree", "-r", "-z", "--name-status", "--no-commit-id", "--root", "-m", "-M",
         "--first-parent", name,
     ].to_vec()
-    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    let bytes: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, args)?
     parse_diff_tree(bytes.view_of())
 }
 
@@ -1435,15 +1291,14 @@ pub fn commit_file_diff_work(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
-    match pkg_commit_file_diff(root, name.clone(), path.clone()) {
-        .Some(bytes) => return fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() },
-        .None => (),
+    if pkg_commit_file_diff(root, name.clone(), path.clone()) is .Some(bytes) {
+        return fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() }
     }
     let args: Vec<str> = [
         "show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-color",
         "--format=", "-m", "--first-parent", name, "--", path.clone(),
     ].to_vec()
-    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    let bytes: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, args)?
     fiveed.git.model.Preview { work: bytes, staged: std.bytes.Bytes.new() }
 }
 
@@ -1457,14 +1312,13 @@ pub fn commit_message_work(
     std.sys.Process, std.sys.Fs, std.sys.Clock, fiveed.proc.ProcSys
 } fails { fiveed.git.process.GitError } {
     let name: str = checked_commit(commit)?
-    match pkg_commit_message(root, name.clone()) {
-        .Some(message) => return message,
-        .None => (),
+    if pkg_commit_message(root, name.clone()) is .Some(message) {
+        return message
     }
     let args: Vec<str> = [
         "log", "--no-show-signature", "-n", "1", "--format=%B", name, "--",
     ].to_vec()
-    let bytes: std.bytes.Bytes = read_bytes(mut runner, root, args)?
+    let bytes: std.bytes.Bytes = fiveed.git.process.run_read(mut runner, root, args)?
     std.text.trim_end(std.bytes.Bytes.into_str_lossy(move bytes))
 }
 
