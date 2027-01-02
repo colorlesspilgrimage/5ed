@@ -1,0 +1,283 @@
+//! Frame reveal motion: a wipe for large panes, a curtain for small overlays
+//! and a bloom when the app opens. Stepped, never eased, so every frame is one
+//! of a handful of discrete shapes.
+//!
+//! A reveal is a clock stamp plus a duration; `step` turns that into one of
+//! `STEPS` levels. Drawing code asks for the level and hides what has not been
+//! reached yet: panes by painting a mask over the columns right of the edge,
+//! overlays by opening their box one row at a time. With no clock (headless
+//! tests, `clock_ns == 0`) every reveal reads as finished.
+
+namespace fiveed.app.motion
+
+pub const STEPS: u64 = 8u64
+/// 8 steps of 28 ms: a large pane wipes in over a quarter of a second.
+pub const WIPE_NS: u64 = 224_000_000u64
+/// 8 steps of 16 ms: one row per tick, so a small overlay drops in a frame at a time.
+pub const CURTAIN_NS: u64 = 128_000_000u64
+/// 8 steps of 48 ms: the opening bloom is the slowest of the three.
+pub const BLOOM_NS: u64 = 384_000_000u64
+
+pub enum Kind {
+    Wipe,
+    Curtain,
+    Bloom,
+}
+
+pub struct Reveal {
+    pub kind: Kind,
+    /// `"pane:<id>"`, `"lister"`, `"prompt"` or `"app"`.
+    pub what: str,
+    pub start_ns: u64,
+    pub dur_ns: u64,
+}
+
+/// Live reveals plus the frame signature they were started against.
+pub struct Motion {
+    pub reveals: Vec<Reveal>,
+    /// Pane ids and the doc id each pane showed on the last observed frame.
+    pub panels: Vec<u64>,
+    pub docs: Vec<u64>,
+    pub lister: bool,
+    pub prompt: bool,
+    /// True once a frame has been observed, so the first frame is not mistaken
+    /// for a burst of new panes.
+    pub primed: bool,
+    /// True once the opening bloom has been started.
+    pub bloomed: bool,
+}
+
+pub fn Motion.new() -> Motion {
+    Motion {
+        reveals: Vec.new<Reveal>(),
+        panels: Vec.new<u64>(),
+        docs: Vec.new<u64>(),
+        lister: false,
+        prompt: false,
+        primed: false,
+        bloomed: false,
+    }
+}
+
+/// Start the opening bloom. Called by the run loop on the first live frame, so
+/// headless frames never bloom.
+pub fn Motion.begin(mut m: Motion, now_ns: u64) {
+    if m.bloomed {
+        return
+    }
+    m.bloomed = true
+    m.start(.Bloom, "app".clone(), now_ns)
+}
+
+pub fn Motion.start(mut m: Motion, kind: Kind, what: str, now_ns: u64) {
+    if now_ns == 0u64 {
+        return
+    }
+    for i in 0..m.reveals.len() {
+        if m.reveals[i].what == what {
+            return
+        }
+    }
+    let dur: u64 = match kind {
+        .Wipe => WIPE_NS,
+        .Curtain => CURTAIN_NS,
+        .Bloom => BLOOM_NS,
+    }
+    m.reveals.push(Reveal { kind: kind.clone(), what: what.clone(), start_ns: now_ns, dur_ns: dur })
+}
+
+/// Step 0..=STEPS for `what`; `STEPS` when there is no reveal or it finished.
+pub fn Motion.step(m: Motion, what: str, now_ns: u64) -> u64 {
+    if now_ns == 0u64 {
+        return STEPS
+    }
+    for i in 0..m.reveals.len() {
+        let r = m.reveals[i]
+        if r.what == what {
+            let el: u64 = if now_ns > r.start_ns { now_ns - r.start_ns } else { 0u64 }
+            let s: u64 = el * STEPS / r.dur_ns
+            return if s > STEPS { STEPS } else { s }
+        }
+    }
+    STEPS
+}
+
+pub fn Motion.active(m: Motion, now_ns: u64) -> bool {
+    if now_ns == 0u64 {
+        return false
+    }
+    for i in 0..m.reveals.len() {
+        let r = m.reveals[i]
+        if now_ns < r.start_ns + r.dur_ns {
+            return true
+        }
+    }
+    false
+}
+
+pub fn Motion.prune(mut m: Motion, now_ns: u64) {
+    if now_ns == 0u64 {
+        return
+    }
+    let keep = Vec.new<Reveal>()
+    for i in 0..m.reveals.len() {
+        let r = m.reveals[i]
+        let live = now_ns < r.start_ns + r.dur_ns
+        if live {
+            keep.push(Reveal { kind: r.kind, what: r.what.clone(), start_ns: r.start_ns, dur_ns: r.dur_ns })
+        }
+    }
+    m.reveals = keep
+}
+
+/// Old index of pane `id` in `m.panels`, when it was there.
+priv fn old_index(m: Motion, id: u64) -> Option<u64> {
+    for j in 0..m.panels.len() {
+        if m.panels[j] == id {
+            return Option.Some(j)
+        }
+    }
+    Option.None
+}
+
+/// Watch what the frame shows and start a reveal for what just changed:
+/// a new pane or a new buffer in a pane wipes, and the lister and the prompt
+/// drop like a curtain.
+pub fn Motion.observe(mut m: Motion, move panels: Vec<u64>, move docs: Vec<u64>, lister: bool, prompt: bool, now_ns: u64) {
+    if now_ns == 0u64 {
+        return
+    }
+    m.prune(now_ns)
+    if !m.primed {
+        m.primed = true
+    } else {
+        for i in 0..panels.len() {
+            let id = panels[i]
+            let doc = if i < docs.len() { docs[i] } else { 0u64 }
+            match old_index(m, id) {
+                .None => m.start(.Wipe, "pane:${id}", now_ns),
+                .Some(j) => if j < m.docs.len() && m.docs[j] != doc {
+                    m.start(.Wipe, "pane:${id}", now_ns)
+                },
+            }
+        }
+    }
+    m.panels = panels
+    m.docs = docs
+    if lister && !m.lister {
+        m.start(.Curtain, "lister".clone(), now_ns)
+    }
+    if prompt && !m.prompt {
+        m.start(.Curtain, "prompt".clone(), now_ns)
+    }
+    m.lister = lister
+    m.prompt = prompt
+}
+
+/// Solid block painted over cells that have not been revealed yet.
+priv fn mask<Msg>(
+    mut v: tui.View<Msg>,
+    key: str,
+    x: u64,
+    y: u64,
+    w: u64,
+    h: u64,
+    bg: ui.tokens.PackedColor,
+) {
+    if w == 0u64 || h == 0u64 {
+        return
+    }
+    v.overlay(
+        key,
+        tui.Overlay {
+            background: bg,
+            width: .fixed(w.to_u16()),
+            height: .fixed(h.to_u16()),
+            anchor: .Absolute,
+            offset_x: x.to_i16(),
+            offset_y: y.to_i16(),
+            backdrop: false,
+            focusable: false,
+            trap_focus: false,
+        },
+    ) { _ => () }
+}
+
+/// Wipe masks for panes that are still revealing: the columns right of the
+/// edge are painted with the app background and the edge column is lit.
+pub fn draw_pane_masks(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let now = s.agents.clock_ns
+    if now == 0u64 {
+        return
+    }
+    let n = s.panels.len()
+    if n == 0u64 {
+        return
+    }
+    let cols = v.width().to_u64()
+    let rows = v.height().to_u64()
+    let body_h = if rows > 2u64 { rows - 2u64 } else { 0u64 }
+    if body_h == 0u64 {
+        return
+    }
+    let th = v.theme()
+    let edge = th.accent.foreground.tint(th.base, 110u8)
+    let x = 0u64
+    for i in 0..n {
+        let pw = cols / n + (if i < cols % n { 1u64 } else { 0u64 })
+        let id = s.panels[i].id
+        let step = fiveed.app.motion.Motion.step(s.motion, "pane:${id}", now)
+        if step < STEPS {
+            let vis = pw * step / STEPS
+            if vis < pw {
+                mask(mut v, "wipe:${i}", x + vis, 0u64, pw - vis, body_h, th.base)
+            }
+            if vis > 0u64 && vis < pw {
+                mask(mut v, "wipe-edge:${i}", x + vis - 1u64, 0u64, 1u64, body_h, edge)
+            }
+        }
+        x += pw
+    }
+}
+
+/// Opening bloom: the frame is revealed outward from its centre columns.
+pub fn draw_bloom_mask(s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
+    let now = s.agents.clock_ns
+    if now == 0u64 {
+        return
+    }
+    let step = fiveed.app.motion.Motion.step(s.motion, "app", now)
+    if step >= STEPS {
+        return
+    }
+    let cols = v.width().to_u64()
+    let rows = v.height().to_u64()
+    if cols == 0u64 || rows == 0u64 {
+        return
+    }
+    let th = v.theme()
+    let edge = th.accent.foreground.tint(th.base, 110u8)
+    let half = cols / 2u64
+    let r = half * step / STEPS
+    let left_w = if half > r { half - r } else { 0u64 }
+    let right_x = half + (cols % 2u64) + r
+    if left_w > 0u64 {
+        mask(mut v, "bloom-left", 0u64, 0u64, left_w, rows, th.base)
+        mask(mut v, "bloom-edge-left", left_w - 1u64, 0u64, 1u64, rows, edge)
+    }
+    if right_x < cols {
+        mask(mut v, "bloom-right", right_x, 0u64, cols - right_x, rows, th.base)
+        mask(mut v, "bloom-edge-right", right_x, 0u64, 1u64, rows, edge)
+    }
+}
+
+/// Rows a curtain has opened of a `full`-row overlay box, and the offset that
+/// keeps its top edge where the finished box will sit.
+pub fn curtain_rows(s: fiveed.app.state.State, what: str, full: u64) -> (u64, i16) {
+    let step = fiveed.app.motion.Motion.step(s.motion, what, s.agents.clock_ns)
+    let rows = full * step / STEPS
+    // The modal is centred, so a shorter box is lifted back to the top edge
+    // the finished box will sit on.
+    let off = (0i64 - ((full - rows) / 2u64).to_i64()).to_i16()
+    (rows, off)
+}

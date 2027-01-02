@@ -729,6 +729,7 @@ pub fn run(
             inbox,
             { mut s, mut v => {
                 let now_ns: u64 = std.perf.now_ns()
+                fiveed.app.motion.Motion.begin(mut s.motion, now_ns)
                 let _ = fiveed.app.run_step(mut sess, mut s, now_ns)
                 let _ = ticker.tick(s)
                 let _ = fiveed.app.flush_file_ops(mut s)

@@ -10,6 +10,16 @@ The shipped bindings use no `Control` or `Alt` chords and no function keys. What
 
 A **lister** is a list you filter by typing. 5ed uses one for commands (`Space x`), buffers (`Space f b`), files (`Space f o`), snippets (`Space m s`), and the results of a search over all buffers. `Up`, `Down` and `PageUp` move in it, `Return` or `Tab` picks, `Escape` leaves.
 
+## Motion
+
+Nothing pops in. A frame that changes is drawn in over a few stepped frames (the steps are discrete, not eased) and the clock that drives them is the same one the ambience uses, so an idle window does nothing.
+
+- A **wipe** opens a large pane: when a pane splits open, or a pane switches to another buffer, the pane fills from left to right. The columns right of the edge are left blank and the edge column is lit.
+- A **curtain** drops a small overlay open: the command and buffer listers and the prompts start as one row under their top edge and grow downward, one row at a time, until the whole box is there. The list inside is clipped to the open rows.
+- A **bloom** opens the application: the first frame is revealed outward from the centre columns, with the same lit edge, until the whole window is drawn.
+
+The three shapes share one step count (eight). A wipe takes about a quarter of a second, a curtain about an eighth, and the opening bloom about two fifths.
+
 ## Modes
 
 The editor has three modes.

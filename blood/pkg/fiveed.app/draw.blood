@@ -11,6 +11,14 @@ pub fn draw(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>
 
 priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.state.Msg>) {
     fiveed.app.agent_panel.ensure_config(mut s)
+    fiveed.app.motion.Motion.observe(
+        mut s.motion,
+        fiveed.app.draw.panel_ids(s),
+        fiveed.app.draw.panel_docs(s),
+        s.listers.open,
+        s.prompt.open,
+        s.agents.clock_ns,
+    )
     v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
         v.box(tui.Box { width: .Fill, height: .Fill }) { mut v =>
             match s.overlay {
@@ -25,6 +33,7 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
         v.text_untrusted(s.message, .{ dim: true })
         draw_status(s, mut v)
     }
+    fiveed.app.motion.draw_pane_masks(s, mut v)
     if s.listers.open {
         fiveed.app.listers.draw(mut s, mut v)
     }
@@ -32,6 +41,25 @@ priv fn draw_themed(mut s: fiveed.app.state.State, mut v: tui.View<fiveed.app.st
     if s.space_pending && s.focus is fiveed.app.state.Focus.Editor {
         draw_space_hint(s, mut v)
     }
+    fiveed.app.motion.draw_bloom_mask(s, mut v)
+}
+
+/// Pane ids in draw order, for the motion watcher.
+pub fn panel_ids(s: fiveed.app.state.State) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for i in 0..s.panels.len() {
+        ids.push(s.panels[i].id)
+    }
+    ids
+}
+
+/// Document id each pane shows, aligned with `panel_ids`.
+pub fn panel_docs(s: fiveed.app.state.State) -> Vec<u64> {
+    let docs = Vec.new<u64>()
+    for i in 0..s.panels.len() {
+        docs.push(fiveed.core.file.Document.id(s.panels[i].doc))
+    }
+    docs
 }
 
 /// Command-mode space leader hint. First level: the group letters (`f` file,

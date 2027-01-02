@@ -419,6 +419,9 @@ pub struct State {
     pub saved_ns: u64,
     pub lister_ns: u64,
     pub toast_ns: u64,
+    /// Live reveal animations (wipe, curtain, bloom) and the frame signature
+    /// they were started against.
+    pub motion: fiveed.app.motion.Motion,
     /// Editor panes, left then right. Always at least one.
     pub panels: Vec<fiveed.app.editor.EditorPane>,
     /// Index of the active editor pane.
@@ -530,6 +533,7 @@ pub fn State.new(config: fiveed.config.parse.Config) -> State {
         saved_ns: 0u64,
         lister_ns: 0u64,
         toast_ns: 0u64,
+        motion: fiveed.app.motion.Motion.new(),
         panels,
         active: 0u64,
         focus: Focus.Editor,
